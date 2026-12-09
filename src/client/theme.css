@@ -1,0 +1,252 @@
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Noto+Naskh+Arabic:wght@400;600;700&display=swap');
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+  --font-display: "Archivo", system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #f7f8f4;
+  --surface: #ffffff;
+  --surface-alt: #eef3ec;
+  --text: #14201a;
+  --dim: #5c6b60;
+  --border: #dce5dc;
+  --accent: #0b6b3a;
+  --on-accent: #ffffff;
+  --accent-ink: #ffffff;
+  --amber: #b97a08;
+  --amber-bg: #fdf3dd;
+  --red: #c0392b;
+  --red-bg: #fdecea;
+  --green-bg: #e3f2e7;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-alt);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-appearance="system"] {
+    --bg: #0d1510;
+    --surface: #16211a;
+    --surface-alt: #1d2b21;
+    --text: #eef4ee;
+    --dim: #9db3a3;
+    --border: #2a3d2f;
+    --accent: #2fae66;
+    --on-accent: #08130c;
+    --accent-ink: #08130c;
+    --amber: #e8a020;
+    --amber-bg: #33270e;
+    --red: #ff8a7a;
+    --red-bg: #3a1a15;
+    --green-bg: #173324;
+  }
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.5rem;
+  }
+  body {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+input, select, textarea {
+  font-size: 16px; /* stops iOS zoom on focus */
+}
+
+/* App colour themes (picked in Profile / sign-up, saved on device) */
+[data-theme="royal"] {
+  --bg: #f4f7fe; --surface-alt: #e6edfd; --text: #141c2e; --dim: #5a6a8a;
+  --border: #d3def8; --accent: #1d4ed8; --on-accent: #ffffff; --green-bg: #e0e9fd;
+}
+[data-theme="sunset"] {
+  --bg: #fdf6f0; --surface-alt: #fbeadd; --text: #2a1a10; --dim: #8a6a55;
+  --border: #f0dcc9; --accent: #c2410c; --on-accent: #ffffff; --green-bg: #fdeadd;
+}
+[data-theme="gulabi"] {
+  --bg: #fdf4f7; --surface-alt: #fbe7ef; --text: #2b1420; --dim: #8a5a6e;
+  --border: #f3d3e0; --accent: #be185d; --on-accent: #ffffff; --green-bg: #fbe7ef;
+}
+[data-theme="sunehra"] {
+  --bg: #faf7ef; --surface-alt: #f3ecd9; --text: #241c0e; --dim: #7a6c4e;
+  --border: #e6dcc0; --accent: #b45309; --on-accent: #ffffff; --green-bg: #f7ecd4;
+}
+/* Forced dark mode (toggle in Profile, saved per account) */
+[data-appearance="dark"] {
+  color-scheme: dark;
+  --bg: #0d1510; --surface: #16211a; --surface-alt: #1d2b21; --text: #eef4ee;
+  --dim: #9db3a3; --border: #2a3d2f; --accent: #2fae66; --on-accent: #08130c; --accent-ink: #08130c;
+  --amber: #e8a020; --amber-bg: #33270e; --red: #ff8a7a; --red-bg: #3a1a15;
+  --green-bg: #173324;
+}
+[data-appearance="light"] { color-scheme: light; }
+[data-appearance="dark"][data-theme="royal"] {
+  --bg: #0c1220; --surface: #141e33; --surface-alt: #1b2947; --text: #eaf0fe;
+  --dim: #9db1d6; --border: #27395e; --accent: #5b8cff; --on-accent: #081226; --accent-ink: #081226; --green-bg: #1a2c52;
+}
+[data-appearance="dark"][data-theme="sunset"] {
+  --bg: #1c110a; --surface: #2a1a10; --surface-alt: #38220f; --text: #fdf0e6;
+  --dim: #c9a184; --border: #4a2f1a; --accent: #f07f3c; --on-accent: #200f04; --accent-ink: #200f04; --green-bg: #40260f;
+}
+[data-appearance="dark"][data-theme="gulabi"] {
+  --bg: #1d0d14; --surface: #2b1420; --surface-alt: #3a1c2c; --text: #fdeef4;
+  --dim: #cf9db2; --border: #4d2739; --accent: #f06292; --on-accent: #2b0a18; --accent-ink: #2b0a18; --green-bg: #421f31;
+}
+[data-appearance="dark"][data-theme="sunehra"] {
+  --bg: #171208; --surface: #241c0e; --surface-alt: #312612; --text: #faf3e0;
+  --dim: #c2ad7e; --border: #45361a; --accent: #e0a83c; --on-accent: #241a04; --accent-ink: #241a04; --green-bg: #3a2c10;
+}
+[data-big-font="true"] input, [data-big-font="true"] select, [data-big-font="true"] textarea {
+  font-size: 19px;
+}
+@media (prefers-color-scheme: dark) {
+  [data-appearance="system"][data-theme="royal"] {
+    --bg: #0c1220; --surface: #141e33; --surface-alt: #1b2947; --text: #eaf0fe;
+    --dim: #9db1d6; --border: #27395e; --accent: #5b8cff; --on-accent: #081226; --accent-ink: #081226;
+    --green-bg: #1a2c52;
+  }
+  [data-appearance="system"][data-theme="sunset"] {
+    --bg: #1c110a; --surface: #2a1a10; --surface-alt: #38220f; --text: #fdf0e6;
+    --dim: #c9a184; --border: #4a2f1a; --accent: #f07f3c; --on-accent: #200f04; --accent-ink: #200f04;
+    --green-bg: #40260f;
+  }
+  [data-appearance="system"][data-theme="gulabi"] {
+    --bg: #1d0d14; --surface: #2b1420; --surface-alt: #3a1c2c; --text: #fdeef4;
+    --dim: #cf9db2; --border: #4d2739; --accent: #f06292; --on-accent: #2b0a18; --accent-ink: #2b0a18;
+    --green-bg: #421f31;
+  }
+  [data-appearance="system"][data-theme="sunehra"] {
+    --bg: #171208; --surface: #241c0e; --surface-alt: #312612; --text: #faf3e0;
+    --dim: #c2ad7e; --border: #45361a; --accent: #e0a83c; --on-accent: #241a04; --accent-ink: #241a04;
+    --green-bg: #3a2c10;
+  }
+}
+
+/* Gradient band for hero headers and the main balance card */
+.hero-band {
+  background:
+    radial-gradient(circle at 85% 15%, rgba(255,255,255,.22), transparent 45%),
+    linear-gradient(135deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 72%, black) 100%);
+}
+
+/* Logo 1 — final SmartKhata brand identity (owner's choice): emerald
+   open ledger/khata book, gold coin, gold rising arrow, bold dark-green
+   wordmark. Used on the login hero, home header and splash regardless
+   of the user's chosen app colour theme. */
+:root {
+  --brand-emerald: #0b6b3a;
+  --brand-emerald-deep: #064e2a;
+  --brand-gold: #f2b33d;
+  --brand-gold-soft: #fcd34d;
+  --brand-gold-ink: #b97a08;
+}
+.brand-band {
+  background:
+    radial-gradient(circle at 88% 8%, rgba(242,179,61,.38), transparent 42%),
+    radial-gradient(circle at 8% 100%, rgba(255,255,255,.14), transparent 45%),
+    linear-gradient(135deg, #0e7a43 0%, var(--brand-emerald) 52%, var(--brand-emerald-deep) 100%);
+  color: #ffffff;
+}
+.brand-ring {
+  box-shadow: 0 0 0 2px rgba(242,179,61,.9), 0 10px 24px rgba(6,78,42,.35);
+}
+.brand-gold { color: var(--brand-gold-soft); }
+.brand-gold-ink { color: var(--brand-gold-ink); }
+@media (prefers-color-scheme: dark) {
+  .brand-gold-ink { color: var(--brand-gold-soft); }
+}
+[data-appearance="dark"] .brand-gold-ink { color: var(--brand-gold-soft); }
+[data-appearance="light"] .brand-gold-ink { color: var(--brand-gold-ink); }
+
+/* Gold accents */
+.gold-badge {
+  background: linear-gradient(135deg, #f59e0b, #b45309);
+  color: #fff7e6;
+  box-shadow: 0 1px 4px rgba(180, 83, 9, .45);
+}
+.gold-btn {
+  background: linear-gradient(135deg, #f59e0b, #b45309);
+  color: #fff7e6;
+  box-shadow: 0 2px 10px rgba(180, 83, 9, .4);
+}
+.gold-card {
+  background: linear-gradient(160deg, color-mix(in srgb, #f59e0b 14%, var(--surface)), var(--surface));
+  border: 1.5px solid #d97706;
+  box-shadow: 0 4px 18px rgba(180, 83, 9, .18);
+}
+[dir="rtl"] body, [dir="rtl"] {
+  font-family: "Noto Naskh Arabic", "Noto Nastaliq Urdu", system-ui, sans-serif;
+}
+
+/* Logo 1 wordmark ink: bold dark green on light surfaces,
+   near-white in dark mode so it stays readable. */
+.brand-wordmark-ink { color: #062e21; }
+@media (prefers-color-scheme: dark) {
+  [data-appearance="system"] .brand-wordmark-ink { color: #eaf5ee; }
+}
+[data-appearance="dark"] .brand-wordmark-ink { color: #eaf5ee; }
+[data-appearance="light"] .brand-wordmark-ink { color: #062e21; }
+
+/* ---- Print (invoice / khata statement / khata list) ----
+   While a print preview is open, body carries .sk-printing; printing then
+   shows only the white .print-paper sheet (black on white, logo in
+   colour) and hides the whole app UI, nav and buttons. The @page size
+   (A4 / 80mm / 58mm thermal) is injected by the print sheet. */
+.print-paper {
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+@media print {
+  html, body { background: #ffffff !important; height: auto !important; }
+  body.sk-printing *:not(:has(.print-paper)):not(.print-paper):not(.print-paper *) {
+    display: none !important;
+  }
+  body.sk-printing .print-overlay {
+    position: static !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    height: auto !important;
+  }
+  body.sk-printing .print-paper {
+    position: static !important;
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+  }
+  .print-paper table { page-break-inside: auto; }
+  .print-paper tr { page-break-inside: avoid; }
+  .print-paper thead { display: table-header-group; }
+  .print-paper tfoot { display: table-footer-group; }
+}

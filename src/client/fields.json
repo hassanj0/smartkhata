@@ -1,0 +1,1055 @@
+{
+ "signup": {
+  "name": {
+   "maxLength": 80,
+   "minLength": 2
+  },
+  "email": {
+   "maxLength": 120
+  },
+  "phone": {
+   "maxLength": 20,
+   "minLength": 7
+  },
+  "password": {
+   "maxLength": 72,
+   "minLength": 6
+  },
+  "shopName": {
+   "maxLength": 100,
+   "minLength": 2
+  },
+  "businessType": {},
+  "businessDetail": {
+   "maxLength": 200
+  },
+  "purpose": {
+   "maxLength": 200
+  },
+  "city": {
+   "maxLength": 60
+  },
+  "country": {},
+  "language": {}
+ },
+ "login": {
+  "email": {
+   "maxLength": 120
+  },
+  "password": {
+   "maxLength": 72,
+   "minLength": 1
+  }
+ },
+ "me": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  }
+ },
+ "logout": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  }
+ },
+ "updateProfile": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "name": {
+   "maxLength": 80,
+   "minLength": 2
+  },
+  "phone": {
+   "maxLength": 20
+  },
+  "shopName": {
+   "maxLength": 100
+  },
+  "businessType": {},
+  "businessDetail": {
+   "maxLength": 200
+  },
+  "purpose": {
+   "maxLength": 200
+  },
+  "city": {
+   "maxLength": 60
+  },
+  "businessAddress": {
+   "maxLength": 300
+  },
+  "country": {},
+  "language": {},
+  "currency": {
+   "maxLength": 10
+  },
+  "taxRate": {
+   "max": 100,
+   "min": 0
+  },
+  "taxNumber": {
+   "maxLength": 40
+  },
+  "bankName": {
+   "maxLength": 80
+  },
+  "iban": {
+   "maxLength": 42
+  },
+  "accountTitle": {
+   "maxLength": 100
+  },
+  "showHijri": {},
+  "easypaisa": {
+   "maxLength": 40
+  },
+  "jazzcash": {
+   "maxLength": 40
+  },
+  "bankDetails": {
+   "maxLength": 500
+  }
+ },
+ "getDashboard": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "today": {},
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "listParties": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "addParty": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "name": {
+   "maxLength": 100,
+   "minLength": 1
+  },
+  "phone": {
+   "maxLength": 20
+  },
+  "kind": {},
+  "address": {
+   "maxLength": 300
+  },
+  "note": {
+   "maxLength": 200
+  },
+  "openingBalance": {
+   "max": 1000000000,
+   "min": 0
+  },
+  "openingDirection": {},
+  "date": {},
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "updateParty": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "partyId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "name": {
+   "maxLength": 100,
+   "minLength": 1
+  },
+  "phone": {
+   "maxLength": 20
+  },
+  "address": {
+   "maxLength": 300
+  },
+  "note": {
+   "maxLength": 200
+  }
+ },
+ "deleteParty": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "partyId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "getParty": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "partyId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "addEntry": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "partyId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "direction": {},
+  "amount": {
+   "max": 1000000000,
+   "min": 0
+  },
+  "detail": {
+   "maxLength": 300
+  },
+  "date": {},
+  "dueDate": {}
+ },
+ "deleteEntry": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "entryId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "listInvoices": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "createInvoice": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "partyId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "customerName": {
+   "maxLength": 100,
+   "minLength": 1
+  },
+  "customerPhone": {
+   "maxLength": 20
+  },
+  "date": {},
+  "theme": {},
+  "items": {
+   "name": {
+    "maxLength": 120,
+    "minLength": 1
+   },
+   "qty": {
+    "max": 1000000,
+    "min": 0
+   },
+   "unit": {
+    "maxLength": 60,
+    "minLength": 1
+   },
+   "rate": {
+    "max": 100000000,
+    "min": 0
+   }
+  },
+  "discount": {
+   "max": 1000000000,
+   "min": 0
+  },
+  "taxPercent": {
+   "max": 100,
+   "min": 0
+  },
+  "paid": {
+   "max": 1000000000,
+   "min": 0
+  },
+  "note": {
+   "maxLength": 300
+  },
+  "khataPartyId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "updateInvoicePaid": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "invoiceId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "paid": {
+   "max": 1000000000,
+   "min": 0
+  }
+ },
+ "deleteInvoice": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "invoiceId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "askAssistant": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "question": {
+   "maxLength": 1000,
+   "minLength": 1
+  },
+  "today": {},
+  "language": {}
+ },
+ "updateLanguage": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "language": {}
+ },
+ "updateSettings": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "currency": {
+   "maxLength": 10
+  },
+  "easypaisa": {
+   "maxLength": 40
+  },
+  "jazzcash": {
+   "maxLength": 40
+  },
+  "bankDetails": {
+   "maxLength": 500
+  },
+  "appearance": {},
+  "cardTheme": {},
+  "bigFont": {},
+  "guideSeen": {}
+ },
+ "setOwnerGeminiKey": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "key": {
+   "maxLength": 200
+  }
+ },
+ "listShops": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  }
+ },
+ "addShop": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "name": {
+   "maxLength": 100,
+   "minLength": 1
+  },
+  "city": {
+   "maxLength": 60
+  }
+ },
+ "deleteShop": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "listCustomUnits": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  }
+ },
+ "addCustomUnit": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "name": {
+   "maxLength": 30,
+   "minLength": 1
+  },
+  "code": {
+   "maxLength": 12
+  }
+ },
+ "listStock": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "saveStockItem": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "id": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "name": {
+   "maxLength": 120,
+   "minLength": 1
+  },
+  "qty": {
+   "max": 1000000,
+   "min": 0
+  },
+  "unit": {
+   "maxLength": 60,
+   "minLength": 1
+  },
+  "costPrice": {
+   "max": 100000000,
+   "min": 0
+  },
+  "salePrice": {
+   "max": 100000000,
+   "min": 0
+  },
+  "lowStockAt": {
+   "max": 1000000,
+   "min": 0
+  },
+  "barcode": {
+   "maxLength": 80
+  },
+  "isFavorite": {}
+ },
+ "deleteStockItem": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "id": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "lookupBarcode": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "code": {
+   "maxLength": 80,
+   "minLength": 1
+  }
+ },
+ "listCash": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "addCashEntry": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "direction": {},
+  "amount": {
+   "max": 1000000000,
+   "min": 0
+  },
+  "detail": {
+   "maxLength": 300
+  },
+  "date": {}
+ },
+ "deleteCashEntry": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "id": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "listStaff": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "month": {}
+ },
+ "addStaff": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "name": {
+   "maxLength": 100,
+   "minLength": 1
+  },
+  "phone": {
+   "maxLength": 20
+  },
+  "role": {
+   "maxLength": 60
+  },
+  "salary": {
+   "max": 100000000,
+   "min": 0
+  }
+ },
+ "deleteStaff": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "id": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "addStaffRecord": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "staffId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "type": {},
+  "status": {
+   "maxLength": 20
+  },
+  "amount": {
+   "max": 100000000,
+   "min": 0
+  },
+  "note": {
+   "maxLength": 200
+  },
+  "date": {}
+ },
+ "listQuotations": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "createQuotation": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "customerName": {
+   "maxLength": 100,
+   "minLength": 1
+  },
+  "customerPhone": {
+   "maxLength": 20
+  },
+  "date": {},
+  "theme": {},
+  "items": {
+   "name": {
+    "maxLength": 120,
+    "minLength": 1
+   },
+   "qty": {
+    "max": 1000000,
+    "min": 0
+   },
+   "unit": {
+    "maxLength": 60,
+    "minLength": 1
+   },
+   "rate": {
+    "max": 100000000,
+    "min": 0
+   }
+  },
+  "discount": {
+   "max": 1000000000,
+   "min": 0
+  },
+  "taxPercent": {
+   "max": 100,
+   "min": 0
+  },
+  "note": {
+   "maxLength": 300
+  }
+ },
+ "convertQuotation": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "quotationId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "date": {}
+ },
+ "deleteQuotation": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "id": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "listDues": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "today": {},
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "listPaymentRequests": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "createPaymentRequest": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "partyId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "customerName": {
+   "maxLength": 100,
+   "minLength": 1
+  },
+  "customerPhone": {
+   "maxLength": 20
+  },
+  "amount": {
+   "max": 1000000000,
+   "min": 0
+  },
+  "method": {
+   "maxLength": 40,
+   "minLength": 1
+  },
+  "note": {
+   "maxLength": 300
+  },
+  "date": {}
+ },
+ "markPaymentReceived": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "id": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "date": {}
+ },
+ "deletePaymentRequest": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "id": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "getReport": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "today": {},
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "listStaffAccess": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  }
+ },
+ "createStaffAccess": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "name": {
+   "maxLength": 80,
+   "minLength": 1
+  },
+  "pin": {
+   "maxLength": 12,
+   "minLength": 4
+  },
+  "permissions": {}
+ },
+ "deleteStaffAccess": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "id": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "verifyStaffPin": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "pin": {
+   "maxLength": 12,
+   "minLength": 4
+  }
+ },
+ "generateCustomerCode": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "partyId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "getCustomerView": {
+  "code": {
+   "maxLength": 60,
+   "minLength": 4
+  }
+ },
+ "parseVoiceEntry": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "text": {
+   "maxLength": 500,
+   "minLength": 1
+  },
+  "language": {}
+ },
+ "analyzeBill": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "dataBase64": {
+   "maxLength": 8000000,
+   "minLength": 10
+  },
+  "mimeType": {
+   "maxLength": 40
+  },
+  "language": {}
+ },
+ "setAppPin": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "pin": {}
+ },
+ "verifyAppPin": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "pin": {}
+ },
+ "setPartyPhoto": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "partyId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "dataBase64": {
+   "maxLength": 3000000
+  },
+  "mimeType": {
+   "maxLength": 40
+  }
+ },
+ "storePdfForDownload": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "filename": {
+   "maxLength": 120,
+   "minLength": 1
+  },
+  "dataBase64": {
+   "maxLength": 12000000,
+   "minLength": 100
+  }
+ },
+ "toggleStockFavorite": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "id": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "isFavorite": {}
+ },
+ "applyFinance": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "kind": {},
+  "businessName": {
+   "maxLength": 120,
+   "minLength": 1
+  },
+  "amount": {
+   "max": 1000000000,
+   "min": 0
+  },
+  "purpose": {
+   "maxLength": 300
+  },
+  "billType": {
+   "maxLength": 60
+  }
+ },
+ "listFinanceApplications": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  }
+ },
+ "listRecycleBin": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  }
+ },
+ "restoreRecycleItem": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "kind": {},
+  "id": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "purgeRecycleItem": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "kind": {},
+  "id": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
+ },
+ "creditCheck": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "today": {}
+ },
+ "getGoogleConfig": {},
+ "googleLogin": {
+  "credential": {
+   "maxLength": 4000,
+   "minLength": 20
+  },
+  "country": {},
+  "language": {}
+ },
+ "completeProfile": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "phone": {
+   "maxLength": 20
+  },
+  "shopName": {
+   "maxLength": 100
+  },
+  "businessType": {},
+  "businessDetail": {
+   "maxLength": 200
+  },
+  "city": {
+   "maxLength": 60
+  },
+  "country": {}
+ },
+ "setOwnerGoogleClientId": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "clientId": {
+   "maxLength": 200
+  }
+ }
+}

@@ -1,0 +1,2415 @@
+import { defineAction, z, type ActionsModule, type Ctx } from "./shim";
+import { and, desc, eq } from "drizzle-orm";
+import * as schema from "./schema";
+
+const businessType = z.enum([
+  "shopkeeper",
+  "wholesaler",
+  "trader",
+  "manufacturer",
+  "other",
+]);
+const theme = z.enum(["classic", "green", "royal", "minimal", "sunset", "teal", "rose", "gold"]);
+// Built-in units (stock + invoice + quotation). Existing values are kept
+// so old data stays valid; the rest match the owner's unit list. Custom
+// units created by the user are stored on items as "Name (code)".
+const BUILTIN_UNITS = [
+  { value: "qty", name: "Quantity", code: "qty" },
+  { value: "piece", name: "Pieces", code: "pcs" },
+  { value: "bag", name: "Bags", code: "bags" },
+  { value: "bundle", name: "Bundle", code: "bdl" },
+  { value: "kg", name: "Kilogram", code: "kg" },
+  { value: "gram", name: "Gram", code: "gm" },
+  { value: "milligram", name: "Milligram", code: "mg" },
+  { value: "liter", name: "Litre", code: "ltr" },
+  { value: "ml", name: "Milliliter", code: "ml" },
+  { value: "meter", name: "Meter", code: "m" },
+  { value: "tola", name: "Tola", code: "tola" },
+  { value: "feet", name: "Foot", code: "ft" },
+  { value: "sqft", name: "Sq. Feet", code: "sqft" },
+  { value: "box", name: "Box", code: "box" },
+  { value: "packet", name: "Packet", code: "pkt" },
+  { value: "carton", name: "Carton", code: "ctn" },
+  { value: "dozen", name: "Dozen", code: "dzn" },
+  { value: "rim", name: "Rim", code: "rim" },
+  { value: "bottles", name: "Bottles", code: "btl" },
+  { value: "pound", name: "Pound", code: "lbs" },
+  { value: "roll", name: "Roll", code: "roll" },
+  { value: "gallon", name: "Gallon", code: "gln" },
+  { value: "quarter", name: "Quarter", code: "qtr" },
+  { value: "can", name: "Can", code: "can" },
+  { value: "than", name: "Than", code: "than" },
+  { value: "mann", name: "Mann", code: "mann" },
+  { value: "ton", name: "Ton", code: "ton" },
+  { value: "crate", name: "Crate", code: "crt" },
+  { value: "yards", name: "Yards", code: "yd" },
+  { value: "hours", name: "Hours", code: "hrs" },
+  { value: "quintal", name: "Quintal", code: "qtl" },
+] as const;
+const unit = z.string().trim().min(1).max(60);
+const customUnitValue = (name: string, code: string) => `${name} (${code})`;
+
+// An item's unit must be a built-in unit or one of this account's own
+// custom units — never another account's.
+async function assertValidUnits(ctx: Ctx, accountId: number, units: string[]): Promise<void> {
+  const allowed = new Set<string>(BUILTIN_UNITS.map((u) => u.value));
+  if (units.some((u) => !allowed.has(u))) {
+    const db = ctx.db<typeof schema>();
+    const rows = await db.select().from(schema.customUnits).where(eq(schema.customUnits.accountId, accountId));
+    for (const r of rows) allowed.add(customUnitValue(r.name, r.code));
+  }
+  for (const u of units) {
+    if (!allowed.has(u)) throw new Error("Unknown unit. Please pick a unit from the list.");
+  }
+}
+
+const languageEnum = z.enum(["en","roman-ur","ur","ar","hi","bn","pa","ps","sd","fa","tr","ms","id","fr","es","pt","zh","ru","de"]);
+// 20 Business Card design themes (client colours/layouts in CARD_THEMES).
+const cardThemeEnum = z.enum([
+  "emerald-gold", "royal-blue", "sunset-orange", "rose-pink", "teal",
+  "classic-white", "black-gold", "purple", "red", "green-gradient",
+  "dark-navy", "maroon", "turquoise", "brown-leather", "silver-grey",
+  "yellow", "indigo", "peach", "mint", "charcoal",
+]);
+const countryEnum = z.enum(["PK","AE","SA","QA","KW","OM","BH","IN","BD","AF","TR","MY","ID"]);
+// Country defaults applied at signup (user can change currency / VAT later).
+const COUNTRY_DEFAULTS: Record<string, { currency: string; taxRate: number; name: string }> = {
+  PK: { currency: "PKR", taxRate: 0, name: "Pakistan" },
+  AE: { currency: "AED", taxRate: 5, name: "United Arab Emirates (Dubai)" },
+  SA: { currency: "SAR", taxRate: 15, name: "Saudi Arabia" },
+  QA: { currency: "QAR", taxRate: 0, name: "Qatar" },
+  KW: { currency: "KWD", taxRate: 0, name: "Kuwait" },
+  OM: { currency: "OMR", taxRate: 5, name: "Oman" },
+  BH: { currency: "BHD", taxRate: 10, name: "Bahrain" },
+  IN: { currency: "INR", taxRate: 0, name: "India" },
+  BD: { currency: "BDT", taxRate: 0, name: "Bangladesh" },
+  AF: { currency: "AFN", taxRate: 0, name: "Afghanistan" },
+  TR: { currency: "TRY", taxRate: 0, name: "Türkiye" },
+  MY: { currency: "MYR", taxRate: 0, name: "Malaysia" },
+  ID: { currency: "IDR", taxRate: 0, name: "Indonesia" },
+};
+const LANG_NAMES: Record<string,string> = {en:"English","roman-ur":"Roman Urdu (Urdu in Latin script)",ur:"Urdu script",ar:"Arabic",hi:"Hindi",bn:"Bengali",pa:"Punjabi",ps:"Pashto",sd:"Sindhi",fa:"Persian (Farsi)",tr:"Turkish",ms:"Malay",id:"Indonesian",fr:"French",es:"Spanish",pt:"Portuguese",zh:"Chinese",ru:"Russian",de:"German"};
+
+async function geminiGenerate(key: string, prompt: string, image?: {dataBase64:string;mimeType:string}): Promise<string> {
+  const parts: unknown[] = [{ text: prompt }];
+  if (image) parts.push({ inline_data: { mime_type: image.mimeType, data: image.dataBase64 } });
+  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({ contents: [{ parts }] }),
+  });
+  if (!res.ok) throw new Error(`Gemini request failed (${res.status})`);
+  const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+  const text = data.candidates?.[0]?.content?.parts?.map((x) => x.text ?? "").join("") ?? "";
+  if (!text.trim()) throw new Error("Gemini returned no text");
+  return text.trim();
+}
+function extractJson(text: string): unknown {
+  const cleaned = text.replace(/```json|```/g, "").trim();
+  const start = cleaned.indexOf("{"); const end = cleaned.lastIndexOf("}");
+  if (start < 0 || end < start) throw new Error("No JSON in AI response");
+  return JSON.parse(cleaned.slice(start, end + 1));
+}
+
+const accountShape = z.object({
+  id: z.number(),
+  name: z.string(),
+  email: z.string(),
+  phone: z.string(),
+  shopName: z.string(),
+  businessType,
+  businessDetail: z.string(),
+  purpose: z.string(),
+  city: z.string(),
+  businessAddress: z.string(),
+  country: countryEnum,
+  language: languageEnum,
+  currency: z.string(),
+  taxRate: z.number(),
+  taxNumber: z.string(),
+  bankName: z.string(),
+  iban: z.string(),
+  accountTitle: z.string(),
+  showHijri: z.boolean(),
+  // True when the app-level Gemini key is saved (status
+  // only — the key itself is never returned to any client).
+  hasGeminiKey: z.boolean(),
+  isOwner: z.boolean(),
+  easypaisa: z.string(),
+  jazzcash: z.string(),
+  bankDetails: z.string(),
+  appearance: z.enum(["system", "light", "dark"]),
+  cardTheme: cardThemeEnum,
+  bigFont: z.boolean(),
+  hasAppPin: z.boolean(),
+  isDemo: z.boolean(),
+  isTest: z.boolean(),
+  // Legacy flag: Google signup is direct now (no blocking step), so
+  // new accounts are complete immediately; shop name / mobile are
+  // optional and can be added later in Profile.
+  profileComplete: z.boolean(),
+  googleLinked: z.boolean(),
+  guideSeen: z.boolean(),
+});
+
+const invoiceItem = z.object({
+  name: z.string().trim().min(1).max(120),
+  qty: z.number().positive().max(1_000_000),
+  unit,
+  rate: z.number().min(0).max(100_000_000),
+});
+
+const invoiceShape = z.object({
+  id: z.number(),
+  shopId: z.number(),
+  number: z.number(),
+  partyId: z.number(),
+  customerName: z.string(),
+  customerPhone: z.string(),
+  date: z.string(),
+  theme,
+  items: z.array(invoiceItem),
+  subtotal: z.number(),
+  discount: z.number(),
+  taxPercent: z.number(),
+  total: z.number(),
+  paid: z.number(),
+  note: z.string(),
+});
+
+type AccountRow = typeof schema.accounts.$inferSelect;
+
+function publicAccount(a: AccountRow, ownerKeySaved: boolean): z.infer<typeof accountShape> {
+  return {
+    id: a.id,
+    name: a.name,
+    email: a.email,
+    phone: a.phone,
+    shopName: a.shopName,
+    businessType: a.businessType,
+    businessDetail: a.businessDetail,
+    purpose: a.purpose,
+    city: a.city,
+    businessAddress: a.businessAddress ?? "",
+    country: (countryEnum.safeParse(a.country).success ? a.country : "PK") as z.infer<typeof countryEnum>,
+    language: (languageEnum.safeParse(a.language).success ? a.language : "en") as z.infer<typeof languageEnum>,
+    currency: a.currency || "PKR",
+    taxRate: a.taxRate ?? 0,
+    taxNumber: a.taxNumber ?? "",
+    bankName: a.bankName ?? "",
+    iban: a.iban ?? "",
+    accountTitle: a.accountTitle ?? "",
+    showHijri: Boolean(a.showHijri),
+    hasGeminiKey: ownerKeySaved,
+    isOwner: Boolean(a.isOwner),
+    easypaisa: a.easypaisa,
+    jazzcash: a.jazzcash,
+    bankDetails: a.bankDetails,
+    appearance: a.appearance ?? "system",
+    cardTheme: (cardThemeEnum.safeParse(a.cardTheme).success ? a.cardTheme : "emerald-gold") as z.infer<typeof cardThemeEnum>,
+    bigFont: Boolean(a.bigFont),
+    hasAppPin: Boolean(a.appPinHash),
+    isDemo: Boolean(a.isDemo),
+    isTest: Boolean(a.isTest),
+    profileComplete: a.profileComplete === undefined || a.profileComplete === null ? true : Boolean(a.profileComplete),
+    googleLinked: Boolean(a.googleSub),
+    guideSeen: Boolean(a.guideSeen),
+  };
+}
+
+// The single APP-level Gemini key (server-side only, never returned).
+// Stored in app_settings — not tied to any user account; "" when the
+// owner has not saved one yet.
+const GEMINI_SETTING_KEY = "gemini_api_key";
+async function appGeminiKey(ctx: Ctx): Promise<string> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select().from(schema.appSettings)
+    .where(eq(schema.appSettings.settingKey, GEMINI_SETTING_KEY)).limit(1);
+  return rows[0]?.settingValue || process.env.GEMINI_API_KEY || "";
+}
+
+/* Google (Gmail) sign-in. The owner's Google Cloud OAuth Client ID
+   (public identifier, not a secret) is APP-level config: the owner
+   saves it himself in Profile > Owner: Google Login, or sets the
+   GOOGLE_CLIENT_ID environment variable on his hosting. It is never
+   hardcoded. Without it the login screen shows a setup note and
+   email/password keeps working. */
+const GOOGLE_CLIENT_SETTING_KEY = "google_client_id";
+async function appGoogleClientId(ctx: Ctx): Promise<string> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select().from(schema.appSettings)
+    .where(eq(schema.appSettings.settingKey, GOOGLE_CLIENT_SETTING_KEY)).limit(1);
+  return (rows[0]?.settingValue ?? "").trim() || (process.env.GOOGLE_CLIENT_ID || "").trim();
+}
+
+// Verify a Google ID token server-side with Google's tokeninfo
+// endpoint (checks signature + expiry), then enforce audience,
+// issuer and verified email ourselves. Never trust client claims.
+async function verifyGoogleIdToken(credential: string, clientId: string): Promise<{ sub: string; email: string; name: string }> {
+  let data: Record<string, unknown>;
+  try {
+    const res = await fetch("https://oauth2.googleapis.com/tokeninfo", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ id_token: credential }).toString(),
+    });
+    if (!res.ok) throw new Error("bad token");
+    data = (await res.json()) as Record<string, unknown>;
+  } catch {
+    throw new Error("Google login could not be verified. Please try again.");
+  }
+  const aud = String(data.aud ?? "");
+  const iss = String(data.iss ?? "");
+  const email = String(data.email ?? "").trim().toLowerCase();
+  const sub = String(data.sub ?? "");
+  const emailVerified = data.email_verified === true || data.email_verified === "true";
+  const exp = Number(data.exp ?? 0);
+  if (aud !== clientId || !(iss === "accounts.google.com" || iss === "https://accounts.google.com")
+      || !sub || !email || !emailVerified || !(exp * 1000 > Date.now())) {
+    throw new Error("Google login could not be verified. Please try again.");
+  }
+  const name = String(data.name ?? "").trim() || email.split("@")[0] || "SmartKhata User";
+  return { sub, email, name: name.slice(0, 80) };
+}
+
+/* SmartKhata is totally free for everyone forever: no registration
+   fee, no monthly subscription, no plans and no feature gates. Legacy
+   plan/counter columns stay in the database unused so existing
+   accounts and data are preserved untouched. */
+
+// Obvious internal/test signups are flagged at creation so the first
+// real account (not a test signup) becomes the app owner.
+function isTestSignup(args: {
+  name: string; email: string; shopName: string;
+  businessDetail: string; purpose: string;
+}): boolean {
+  const email = args.email.trim().toLowerCase();
+  const [local = "", domain = ""] = email.split("@");
+  if (/^(test|demo)([.+_-].*)?$/.test(local)) return true;
+  if (domain.split(".").some((part) => ["test", "demo", "example"].includes(part))) return true;
+  const hasTestWord = (value: string) =>
+    /(^|[\s-])(test|demo)(?=$|[\s-])/.test(value.trim().toLowerCase());
+  const marker = (value: string) => {
+    const v = value.trim().toLowerCase();
+    return v === "test" || v === "demo" || v.includes("(test)") || v.includes("(demo)");
+  };
+  return hasTestWord(args.name) || hasTestWord(args.shopName)
+    || marker(args.businessDetail) || marker(args.purpose);
+}
+
+async function accountOut(ctx: Ctx, a: AccountRow): Promise<z.infer<typeof accountShape>> {
+  return publicAccount(a, Boolean(await appGeminiKey(ctx)));
+}
+
+// Daily AI limits so one user cannot burn the owner's shared quota.
+const AI_DAILY_LIMIT = 50;
+const AI_OWNER_DAILY_LIMIT = 500;
+
+const AI_LIMIT_MSG: Record<string, string> = {
+  en: "You have used today's AI limit (50 requests). Please try again tomorrow — your khata and invoices keep working as normal.",
+  "roman-ur": "Aaj ki AI limit (50 requests) poori ho gayi hai. Kal dobara try karein — khata aur invoice hamesha ki tarah chalte rahenge.",
+  ur: "آج کی AI حد (50 درخواستیں) پوری ہو گئی ہے۔ کل دوبارہ کوشش کریں — کھاتہ اور انوائس معمول کے مطابق چلتے رہیں گے۔",
+  ar: "لقد استخدمت حد الذكاء الاصطناعي لليوم (50 طلباً). حاول مرة أخرى غداً — دفترك وفواتيرك يعملان كالمعتاد.",
+};
+const AI_SETUP_MSG: Record<string, string> = {
+  en: "AI is being set up. Please try again shortly.",
+  "roman-ur": "AI abhi set up ho raha hai. Thodi der baad dobara try karein.",
+  ur: "AI ابھی سیٹ اپ ہو رہا ہے۔ تھوڑی دیر بعد دوبارہ کوشش کریں۔",
+  ar: "يتم إعداد الذكاء الاصطناعي الآن. حاول مرة أخرى بعد قليل.",
+};
+const aiMsg = (map: Record<string, string>, language: string) => map[language] ?? map.en ?? "";
+
+// Gate for every Gemini-backed AI call (assistant, voice, bill photo).
+// Returns the shared key to use, or why Gemini cannot be used:
+// "no-key" (owner has not saved a key — built-in AI fallback),
+// "limit" (today's per-user limit reached), "demo" (demo accounts use
+// built-in AI only, so throwaway demos cannot burn the owner's quota).
+type AiGate = { key: string; reason: null } | { key: ""; reason: "no-key" | "limit" | "demo" };
+async function aiGate(ctx: Ctx, account: AccountRow): Promise<AiGate> {
+  if (account.isDemo) return { key: "", reason: "demo" };
+  const key = await appGeminiKey(ctx);
+  if (!key) return { key: "", reason: "no-key" };
+  const limit = account.isOwner ? AI_OWNER_DAILY_LIMIT : AI_DAILY_LIMIT;
+  const day = new Date().toISOString().slice(0, 10);
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select().from(schema.aiUsage)
+    .where(and(eq(schema.aiUsage.accountId, account.id), eq(schema.aiUsage.day, day))).limit(1);
+  const row = rows[0];
+  if (row && row.count >= limit) return { key: "", reason: "limit" };
+  if (row) {
+    await db.update(schema.aiUsage).set({ count: row.count + 1 }).where(eq(schema.aiUsage.id, row.id));
+  } else {
+    await db.insert(schema.aiUsage).values({ accountId: account.id, day, count: 1 });
+  }
+  return { key, reason: null };
+}
+
+async function partyPhotoUrl(ctx: Ctx, key: string): Promise<string> {
+  if (!key) return "";
+  try { return await ctx.blobs.getUrl(key); } catch { return ""; }
+}
+
+async function sha256(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return [...new Uint8Array(buf)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function requireAccount(ctx: Ctx, token: string): Promise<AccountRow> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db
+    .select()
+    .from(schema.sessions)
+    .where(eq(schema.sessions.token, token))
+    .limit(1);
+  const session = rows[0];
+  if (!session) throw new Error("Session expired, please log in again.");
+  const acc = await db
+    .select()
+    .from(schema.accounts)
+    .where(eq(schema.accounts.id, session.accountId))
+    .limit(1);
+  const account = acc[0];
+  if (!account) throw new Error("Account not found, please log in again.");
+  return account;
+}
+
+async function newSession(ctx: Ctx, accountId: number): Promise<string> {
+  const db = ctx.db<typeof schema>();
+  const token = `${crypto.randomUUID()}${crypto.randomUUID()}`.replaceAll("-", "");
+  await db.insert(schema.sessions).values({ accountId, token });
+  return token;
+}
+
+function parseItems(json: string): z.infer<typeof invoiceItem>[] {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    const result = z.array(invoiceItem).safeParse(parsed);
+    return result.success ? result.data : [];
+  } catch {
+    return [];
+  }
+}
+
+function invoiceOut(row: typeof schema.invoices.$inferSelect) {
+  return {
+    id: row.id,
+    shopId: row.shopId,
+    number: row.number,
+    partyId: row.partyId ?? 0,
+    customerName: row.customerName,
+    customerPhone: row.customerPhone,
+    date: row.date,
+    theme: row.theme,
+    items: parseItems(row.itemsJson),
+    subtotal: row.subtotal,
+    discount: row.discount,
+    taxPercent: row.taxPercent,
+    total: row.total,
+    paid: row.paid,
+    note: row.note,
+  };
+}
+
+async function partyBalances(ctx: Ctx, accountId: number, shopId?: number) {
+  const db = ctx.db<typeof schema>();
+  const allParties = (await db
+    .select()
+    .from(schema.parties)
+    .where(eq(schema.parties.accountId, accountId))).filter((x) => !x.deletedAt);
+  const parties = shopId === undefined ? allParties : allParties.filter((x) => x.shopId === shopId);
+  const entries = (await db
+    .select()
+    .from(schema.khataEntries)
+    .where(eq(schema.khataEntries.accountId, accountId))
+    .orderBy(desc(schema.khataEntries.id))).filter((x) => !x.deletedAt);
+  const balance = new Map<number, number>();
+  const lastDate = new Map<number, string>();
+  const entryCount = new Map<number, number>();
+  const lastEntryId = new Map<number, number>();
+  for (const e of entries) {
+    const delta = e.direction === "diya" ? e.amount : -e.amount;
+    balance.set(e.partyId, (balance.get(e.partyId) ?? 0) + delta);
+    entryCount.set(e.partyId, (entryCount.get(e.partyId) ?? 0) + 1);
+    if (!lastDate.has(e.partyId)) { lastDate.set(e.partyId, e.date); lastEntryId.set(e.partyId, e.id); }
+  }
+  return { parties, entries, balance, lastDate, entryCount, lastEntryId };
+}
+
+const tokenField = z.string().min(10).max(200);
+const dateField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+export const Actions = {
+  signup: defineAction({
+    description: "Create a SmartKhata account with Gmail, mobile number and business details and start a session. SmartKhata is totally free for everyone forever — no registration fee and no monthly subscription; all features are unlocked.",
+    request: z.object({
+      name: z.string().trim().min(2).max(80),
+      email: z.string().trim().toLowerCase().email().max(120),
+      phone: z.string().trim().min(7).max(20),
+      password: z.string().min(6).max(72),
+      shopName: z.string().trim().min(2).max(100),
+      businessType,
+      businessDetail: z.string().trim().max(200).default(""),
+      purpose: z.string().trim().max(200).default(""),
+      city: z.string().trim().max(60).default(""),
+      country: countryEnum.default("PK"),
+      language: languageEnum.default("en"),
+    }),
+    response: z.object({ token: z.string(), account: accountShape }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const existing = await db
+        .select()
+        .from(schema.accounts)
+        .where(eq(schema.accounts.email, args.email))
+        .limit(1);
+      if (existing[0]) {
+        throw new Error("An account already exists for this Gmail. Please log in.");
+      }
+      // The first real account on a fresh install is the app owner
+      // (existing installs got their owner from migration 0013).
+      const ownerRows = await db.select().from(schema.accounts).where(eq(schema.accounts.isOwner, 1)).limit(1);
+      const salt = crypto.randomUUID();
+      const passwordHash = await sha256(`${salt}:${args.password}`);
+      const testAccount = isTestSignup(args);
+      const inserted = await db
+        .insert(schema.accounts)
+        .values({
+          name: args.name,
+          email: args.email,
+          phone: args.phone,
+          passwordHash,
+          salt,
+          shopName: args.shopName,
+          businessType: args.businessType,
+          businessDetail: args.businessDetail,
+          purpose: args.purpose,
+          city: args.city,
+          country: args.country,
+          currency: COUNTRY_DEFAULTS[args.country]?.currency ?? "PKR",
+          taxRate: COUNTRY_DEFAULTS[args.country]?.taxRate ?? 0,
+          showHijri: ["AE","SA","QA","KW","OM","BH"].includes(args.country) ? 1 : 0,
+          language: args.language,
+          isOwner: !testAccount && !ownerRows[0] ? 1 : 0,
+          isTest: testAccount ? 1 : 0,
+        })
+        .returning();
+      const account = inserted[0];
+      if (!account) throw new Error("Could not create account, please try again.");
+      const token = await newSession(ctx, account.id);
+      ctx.invalidateQueries();
+      return { token, account: await accountOut(ctx, account) };
+    },
+  }),
+
+  login: defineAction({
+    description: "Log in to an existing SmartKhata account with email and password.",
+    request: z.object({
+      email: z.string().trim().toLowerCase().email().max(120),
+      password: z.string().min(1).max(72),
+    }),
+    response: z.object({ token: z.string(), account: accountShape }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.accounts)
+        .where(eq(schema.accounts.email, args.email))
+        .limit(1);
+      const account = rows[0];
+      if (!account) throw new Error("No account found for this Gmail. Please sign up first.");
+      const hash = await sha256(`${account.salt}:${args.password}`);
+      if (hash !== account.passwordHash) throw new Error("Wrong password.");
+      const token = await newSession(ctx, account.id);
+      return { token, account: await accountOut(ctx, account) };
+    },
+  }),
+
+  getGoogleConfig: defineAction({
+    description: "Public Google (Gmail) sign-in config for the login screen: the owner's OAuth Client ID when configured, so the Continue with Google button can start; configured=false shows a setup note instead.",
+    request: z.object({}),
+    response: z.object({ configured: z.boolean(), clientId: z.string() }),
+    async handler(ctx) {
+      const clientId = await appGoogleClientId(ctx);
+      return { configured: Boolean(clientId), clientId };
+    },
+  }),
+
+  googleLogin: defineAction({
+    description: "Sign up or log in directly with a Google (Gmail) ID token, verified server-side with Google. An existing account with the same Gmail is linked and reused (no duplicate); a new Google user is created and goes straight into the app — mobile number is optional and shop/business name can be added later in Profile (defaults come from the Google name). SmartKhata is totally free for everyone forever — no registration fee and no monthly subscription.",
+    request: z.object({
+      credential: z.string().trim().min(20).max(4000),
+      country: countryEnum.default("PK"),
+      language: languageEnum.default("en"),
+    }),
+    response: z.object({ token: z.string(), account: accountShape, isNew: z.boolean() }),
+    async handler(ctx, args) {
+      const clientId = await appGoogleClientId(ctx);
+      if (!clientId) throw new Error("Google login is not set up yet. Please use email and password, or ask the owner to add the Google Client ID.");
+      const profile = await verifyGoogleIdToken(args.credential, clientId);
+      const db = ctx.db<typeof schema>();
+      // Same Google account first, then same Gmail (link, never duplicate).
+      let account = (await db.select().from(schema.accounts)
+        .where(eq(schema.accounts.googleSub, profile.sub)).limit(1))[0];
+      if (!account) {
+        const byEmail = (await db.select().from(schema.accounts)
+          .where(eq(schema.accounts.email, profile.email)).limit(1))[0];
+        if (byEmail) {
+          if (byEmail.googleSub && byEmail.googleSub !== profile.sub) {
+            throw new Error("This Gmail is already linked to a different Google account. Please log in with email and password.");
+          }
+          const updated = await db.update(schema.accounts)
+            .set({ googleSub: profile.sub })
+            .where(eq(schema.accounts.id, byEmail.id)).returning();
+          account = updated[0] ?? { ...byEmail, googleSub: profile.sub };
+        }
+      }
+      let isNew = false;
+      if (!account) {
+        isNew = true;
+        const ownerRows = await db.select().from(schema.accounts).where(eq(schema.accounts.isOwner, 1)).limit(1);
+        const testAccount = isTestSignup({ name: profile.name, email: profile.email, shopName: "", businessDetail: "", purpose: "" });
+        // Unusable random password: Google users sign in with Google;
+        // no password login is possible until one is set (not offered).
+        const salt = crypto.randomUUID();
+        const passwordHash = await sha256(`${salt}:${crypto.randomUUID()}${crypto.randomUUID()}`);
+        try {
+          const inserted = await db.insert(schema.accounts).values({
+            name: profile.name,
+            email: profile.email,
+            // Direct signup: no blocking details step. Mobile is
+            // optional (add later in Profile); shop name defaults
+            // to the Google name until the user sets their own.
+            phone: "",
+            passwordHash,
+            salt,
+            shopName: profile.name,
+            businessType: "shopkeeper" as const,
+            country: args.country,
+            currency: COUNTRY_DEFAULTS[args.country]?.currency ?? "PKR",
+            taxRate: COUNTRY_DEFAULTS[args.country]?.taxRate ?? 0,
+            showHijri: ["AE","SA","QA","KW","OM","BH"].includes(args.country) ? 1 : 0,
+            language: args.language,
+            isOwner: !testAccount && !ownerRows[0] ? 1 : 0,
+            isTest: testAccount ? 1 : 0,
+            googleSub: profile.sub,
+            profileComplete: 1,
+          }).returning();
+          account = inserted[0];
+        } catch (e) {
+          // Concurrent signup with the same Gmail: link to that row.
+          const raced = (await db.select().from(schema.accounts)
+            .where(eq(schema.accounts.email, profile.email)).limit(1))[0];
+          if (raced) { account = raced; isNew = false; }
+          else throw e;
+        }
+      }
+      if (!account) throw new Error("Could not sign in with Google, please try again.");
+      // Accounts created before direct Google signup may still carry
+      // profileComplete=0 / an empty shop name: unblock them too.
+      if (!account.profileComplete || !account.shopName) {
+        const fixed = await db.update(schema.accounts)
+          .set({ profileComplete: 1, shopName: account.shopName || account.name })
+          .where(eq(schema.accounts.id, account.id)).returning();
+        account = fixed[0] ?? { ...account, profileComplete: 1, shopName: account.shopName || account.name };
+      }
+      const token = await newSession(ctx, account.id);
+      ctx.invalidateQueries();
+      return { token, account: await accountOut(ctx, account), isNew };
+    },
+  }),
+
+  completeProfile: defineAction({
+    description: "Optionally save shop name, mobile number, business type and country after a Google signup. Both shop name and mobile are optional — Google users go straight into the app and can add these anytime in Profile.",
+    request: z.object({
+      token: tokenField,
+      phone: z.string().trim().max(20).refine((v) => v === "" || v.replace(/\D/g, "").length >= 7, "Mobile number looks too short.").default(""),
+      shopName: z.string().trim().max(100).default(""),
+      businessType,
+      businessDetail: z.string().trim().max(200).default(""),
+      city: z.string().trim().max(60).default(""),
+      country: countryEnum.default("PK"),
+    }),
+    response: z.object({ account: accountShape }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const updated = await db.update(schema.accounts).set({
+        phone: args.phone || account.phone,
+        shopName: args.shopName || account.shopName || account.name,
+        businessType: args.businessType,
+        businessDetail: args.businessDetail || account.businessDetail,
+        city: args.city || account.city,
+        country: args.country,
+        currency: COUNTRY_DEFAULTS[args.country]?.currency ?? account.currency,
+        taxRate: COUNTRY_DEFAULTS[args.country]?.taxRate ?? account.taxRate,
+        showHijri: ["AE","SA","QA","KW","OM","BH"].includes(args.country) ? 1 : account.showHijri,
+        profileComplete: 1,
+      }).where(eq(schema.accounts.id, account.id)).returning();
+      const row = updated[0];
+      if (!row) throw new Error("Could not save your business details.");
+      ctx.invalidateQueries();
+      return { account: await accountOut(ctx, row) };
+    },
+  }),
+
+  setOwnerGoogleClientId: defineAction({
+    description: "Owner only: save, replace or remove (empty) the Google OAuth Client ID that enables Continue with Google (Gmail) signup and login for all users. The owner creates it in Google Cloud Console and enters it himself; it is a public identifier, not a secret.",
+    request: z.object({ token: tokenField, clientId: z.string().trim().max(200) }),
+    response: z.object({ account: accountShape, configured: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      if (!account.isOwner) throw new Error("Only the app owner can change the Google Client ID.");
+      if (args.clientId && !/^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/.test(args.clientId)) {
+        throw new Error("That does not look like a Google OAuth Client ID (it should end with .apps.googleusercontent.com).");
+      }
+      const db = ctx.db<typeof schema>();
+      const existing = await db.select().from(schema.appSettings)
+        .where(eq(schema.appSettings.settingKey, GOOGLE_CLIENT_SETTING_KEY)).limit(1);
+      if (existing[0]) {
+        await db.update(schema.appSettings).set({ settingValue: args.clientId })
+          .where(eq(schema.appSettings.id, existing[0].id));
+      } else {
+        await db.insert(schema.appSettings).values({ settingKey: GOOGLE_CLIENT_SETTING_KEY, settingValue: args.clientId });
+      }
+      ctx.invalidateQueries();
+      return { account: await accountOut(ctx, account), configured: Boolean(await appGoogleClientId(ctx)) };
+    },
+  }),
+
+  me: defineAction({
+    description: "Return the account for a saved session token, or null if signed out.",
+    request: z.object({ token: tokenField }),
+    response: z.object({ account: accountShape.nullable() }),
+    async handler(ctx, args) {
+      try {
+        const account = await requireAccount(ctx, args.token);
+        return { account: await accountOut(ctx, account) };
+      } catch {
+        return { account: null };
+      }
+    },
+  }),
+
+  logout: defineAction({
+    description: "End the current session.",
+    request: z.object({ token: tokenField }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await db
+        .delete(schema.sessions)
+        .where(eq(schema.sessions.token, args.token));
+      return { ok: true };
+    },
+  }),
+
+  updateProfile: defineAction({
+    description: "Update shop and business details on the account. Mobile number and shop name are optional (Google signups add them here later); an empty shop name falls back to the account name.",
+    request: z.object({
+      token: tokenField,
+      name: z.string().trim().min(2).max(80),
+      phone: z.string().trim().max(20).refine((v) => v === "" || v.replace(/\D/g, "").length >= 7, "Mobile number looks too short."),
+      shopName: z.string().trim().max(100),
+      businessType,
+      businessDetail: z.string().trim().max(200),
+      purpose: z.string().trim().max(200),
+      city: z.string().trim().max(60),
+      businessAddress: z.string().trim().max(300).optional(),
+      country: countryEnum.optional(),
+      language: languageEnum.optional(),
+      currency: z.string().trim().max(10).optional(),
+      taxRate: z.number().min(0).max(100).optional(),
+      taxNumber: z.string().trim().max(40).optional(),
+      bankName: z.string().trim().max(80).optional(),
+      iban: z.string().trim().max(42).optional(),
+      accountTitle: z.string().trim().max(100).optional(),
+      showHijri: z.boolean().optional(),
+      easypaisa: z.string().trim().max(40).optional(),
+      jazzcash: z.string().trim().max(40).optional(),
+      bankDetails: z.string().trim().max(500).optional(),
+    }),
+    response: z.object({ account: accountShape }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const updated = await db
+        .update(schema.accounts)
+        .set({
+          name: args.name,
+          phone: args.phone,
+          shopName: args.shopName || args.name,
+          businessType: args.businessType,
+          businessDetail: args.businessDetail,
+          purpose: args.purpose,
+          city: args.city,
+          businessAddress: args.businessAddress ?? account.businessAddress,
+          country: args.country ?? account.country,
+          language: args.language ?? account.language,
+          currency: args.currency ?? account.currency,
+          taxRate: args.taxRate ?? account.taxRate,
+          taxNumber: args.taxNumber ?? account.taxNumber,
+          bankName: args.bankName ?? account.bankName,
+          iban: args.iban ?? account.iban,
+          accountTitle: args.accountTitle ?? account.accountTitle,
+          showHijri: args.showHijri === undefined ? account.showHijri : args.showHijri ? 1 : 0,
+          easypaisa: args.easypaisa ?? account.easypaisa,
+          jazzcash: args.jazzcash ?? account.jazzcash,
+          bankDetails: args.bankDetails ?? account.bankDetails,
+          profileComplete: 1,
+        })
+        .where(eq(schema.accounts.id, account.id))
+        .returning();
+      const row = updated[0];
+      if (!row) throw new Error("Could not update profile.");
+      ctx.invalidateQueries();
+      return { account: await accountOut(ctx, row) };
+    },
+  }),
+
+  getDashboard: defineAction({
+    description: "Totals for the home screen: lena hai, dena hai, today's and this month's invoice sales, top debtors and recent khata entries.",
+    request: z.object({ token: tokenField, today: dateField, shopId: z.number().int().min(0).optional() }),
+    response: z.object({
+      lena: z.number(),
+      dena: z.number(),
+      todaySale: z.number(),
+      todayReceived: z.number(),
+      todayUdhaar: z.number(),
+      monthSale: z.number(),
+      partyCount: z.number(),
+      invoiceCount: z.number(),
+      unpaidInvoiceTotal: z.number(),
+      customerCount: z.number(),
+      supplierCount: z.number(),
+      pendingInvoiceCount: z.number(),
+      todayCashIn: z.number(),
+      todayCashOut: z.number(),
+      cashBalance: z.number(),
+      lowStockCount: z.number(),
+      lowStockItems: z.array(z.object({ id: z.number(), name: z.string(), qty: z.number(), unit: z.string() })),
+      duesCount: z.number(),
+      overdueCount: z.number(),
+      last7Days: z.array(z.object({ date: z.string(), sale: z.number(), cashIn: z.number(), cashOut: z.number() })),
+      topDebtors: z.array(
+        z.object({ partyId: z.number(), name: z.string(), balance: z.number(), photoUrl: z.string() }),
+      ),
+      frequentParties: z.array(
+        z.object({ partyId: z.number(), name: z.string(), kind: z.enum(["customer", "supplier"]), balance: z.number(), photoUrl: z.string(), entryCount: z.number() }),
+      ),
+      recent: z.array(
+        z.object({
+          id: z.number(),
+          partyId: z.number(),
+          partyName: z.string(),
+          direction: z.enum(["diya", "liya"]),
+          amount: z.number(),
+          detail: z.string(),
+          date: z.string(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const { parties, entries, balance, entryCount, lastEntryId } = await partyBalances(ctx, account.id, args.shopId);
+      let lena = 0;
+      let dena = 0;
+      const debtors: { partyId: number; name: string; balance: number; photoUrl: string }[] = [];
+      for (const p of parties) {
+        const b = balance.get(p.id) ?? 0;
+        if (b > 0) {
+          lena += b;
+          debtors.push({ partyId: p.id, name: p.name, balance: b, photoUrl: await partyPhotoUrl(ctx, p.photoBlobKey) });
+        } else if (b < 0) {
+          dena += -b;
+        }
+      }
+      const frequent = [...parties]
+        .sort((a, b) => ((entryCount.get(b.id) ?? 0) - (entryCount.get(a.id) ?? 0)) || ((lastEntryId.get(b.id) ?? 0) - (lastEntryId.get(a.id) ?? 0)))
+        .slice(0, 6);
+      const frequentParties = await Promise.all(frequent.map(async (p) => ({
+        partyId: p.id, name: p.name, kind: p.kind, balance: balance.get(p.id) ?? 0,
+        photoUrl: await partyPhotoUrl(ctx, p.photoBlobKey), entryCount: entryCount.get(p.id) ?? 0,
+      })));
+      const partyIds = new Set(parties.map((p) => p.id));
+      const todayEntries = entries.filter((e) => e.date === args.today && partyIds.has(e.partyId));
+      const todayReceived = todayEntries.filter((e) => e.direction === "liya").reduce((s, e) => s + e.amount, 0);
+      const todayUdhaar = todayEntries.filter((e) => e.direction === "diya").reduce((s, e) => s + e.amount, 0);
+      debtors.sort((a, b) => b.balance - a.balance);
+      const allInvoices = (await db
+        .select()
+        .from(schema.invoices)
+        .where(eq(schema.invoices.accountId, account.id))).filter((x) => !x.deletedAt);
+      const invoices = args.shopId === undefined ? allInvoices : allInvoices.filter((x) => x.shopId === args.shopId);
+      const monthPrefix = args.today.slice(0, 7);
+      let todaySale = 0;
+      let monthSale = 0;
+      let unpaid = 0;
+      for (const inv of invoices) {
+        if (inv.date === args.today) todaySale += inv.total;
+        if (inv.date.startsWith(monthPrefix)) monthSale += inv.total;
+        unpaid += Math.max(0, inv.total - inv.paid);
+      }
+      const nameById = new Map(parties.map((p) => [p.id, p.name]));
+      const allCash = await db.select().from(schema.cashEntries).where(eq(schema.cashEntries.accountId, account.id));
+      const cashRows = args.shopId === undefined ? allCash : allCash.filter((x) => x.shopId === args.shopId);
+      const todayCashIn = cashRows.filter((x) => x.date === args.today && x.direction === "in").reduce((sum, x) => sum + x.amount, 0);
+      const todayCashOut = cashRows.filter((x) => x.date === args.today && x.direction === "out").reduce((sum, x) => sum + x.amount, 0);
+      const cashBalance = cashRows.reduce((sum, x) => sum + (x.direction === "in" ? x.amount : -x.amount), 0);
+      const allStock = await db.select().from(schema.stockItems).where(eq(schema.stockItems.accountId, account.id));
+      const stockRows = args.shopId === undefined ? allStock : allStock.filter((x) => x.shopId === args.shopId);
+      const lowStock = stockRows.filter((x) => x.qty <= x.lowStockAt);
+      const dueEntries = entries.filter((e) => e.direction === "diya" && e.dueDate && partyIds.has(e.partyId));
+      const last7Days: { date: string; sale: number; cashIn: number; cashOut: number }[] = [];
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date(`${args.today}T00:00:00Z`);
+        d.setUTCDate(d.getUTCDate() - i);
+        const date = d.toISOString().slice(0, 10);
+        last7Days.push({
+          date,
+          sale: invoices.filter((x) => x.date === date).reduce((sum, x) => sum + x.total, 0),
+          cashIn: cashRows.filter((x) => x.date === date && x.direction === "in").reduce((sum, x) => sum + x.amount, 0),
+          cashOut: cashRows.filter((x) => x.date === date && x.direction === "out").reduce((sum, x) => sum + x.amount, 0),
+        });
+      }
+      return {
+        customerCount: parties.filter((x) => x.kind === "customer").length,
+        supplierCount: parties.filter((x) => x.kind === "supplier").length,
+        pendingInvoiceCount: invoices.filter((x) => x.total - x.paid > 0).length,
+        todayCashIn, todayCashOut, cashBalance,
+        lowStockCount: lowStock.length,
+        lowStockItems: lowStock.slice(0, 5).map((x) => ({ id: x.id, name: x.name, qty: x.qty, unit: x.unit })),
+        duesCount: dueEntries.length,
+        overdueCount: dueEntries.filter((x) => x.dueDate < args.today).length,
+        last7Days,
+        lena,
+        dena,
+        todaySale,
+        todayReceived,
+        todayUdhaar,
+        monthSale,
+        partyCount: parties.length,
+        invoiceCount: invoices.length,
+        unpaidInvoiceTotal: unpaid,
+        topDebtors: debtors.slice(0, 5),
+        frequentParties,
+        recent: entries.filter((e) => partyIds.has(e.partyId)).slice(0, 8).map((e) => ({
+          id: e.id,
+          partyId: e.partyId,
+          partyName: nameById.get(e.partyId) ?? "—",
+          direction: e.direction,
+          amount: e.amount,
+          detail: e.detail,
+          date: e.date,
+        })),
+      };
+    },
+  }),
+
+  listParties: defineAction({
+    description: "List all customers and suppliers with their khata balance.",
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).optional() }),
+    response: z.object({
+      parties: z.array(
+        z.object({
+          id: z.number(),
+          shopId: z.number(),
+          shareCode: z.string(),
+          name: z.string(),
+          phone: z.string(),
+          kind: z.enum(["customer", "supplier"]),
+          address: z.string(),
+          note: z.string(),
+          balance: z.number(),
+          lastDate: z.string().nullable(),
+          photoUrl: z.string(),
+          entryCount: z.number(),
+          lastEntryId: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const { parties, balance, lastDate, entryCount, lastEntryId } = await partyBalances(ctx, account.id, args.shopId);
+      const out = await Promise.all(parties.map(async (p) => ({
+        id: p.id,
+        shopId: p.shopId,
+        shareCode: p.shareCode,
+        name: p.name,
+        phone: p.phone,
+        kind: p.kind,
+        address: p.address ?? "",
+        note: p.note,
+        balance: balance.get(p.id) ?? 0,
+        lastDate: lastDate.get(p.id) ?? null,
+        photoUrl: await partyPhotoUrl(ctx, p.photoBlobKey),
+        entryCount: entryCount.get(p.id) ?? 0,
+        lastEntryId: lastEntryId.get(p.id) ?? 0,
+      })));
+      out.sort((a, b) => (b.entryCount - a.entryCount) || (b.lastEntryId - a.lastEntryId) || (Math.abs(b.balance) - Math.abs(a.balance)));
+      return { parties: out };
+    },
+  }),
+
+  addParty: defineAction({
+    description: "Add a customer or supplier to the khata, optionally with an opening balance.",
+    request: z.object({
+      token: tokenField,
+      name: z.string().trim().min(1).max(100),
+      phone: z.string().trim().max(20).default(""),
+      kind: z.enum(["customer", "supplier"]),
+      address: z.string().trim().max(300).default(""),
+      note: z.string().trim().max(200).default(""),
+      openingBalance: z.number().min(0).max(1_000_000_000).default(0),
+      openingDirection: z.enum(["diya", "liya"]).default("diya"),
+      date: dateField,
+      shopId: z.number().int().min(0).default(0),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const inserted = await db
+        .insert(schema.parties)
+        .values({
+          accountId: account.id,
+          shopId: args.shopId,
+          name: args.name,
+          phone: args.phone,
+          kind: args.kind,
+          address: args.address,
+          note: args.note,
+        })
+        .returning();
+      const party = inserted[0];
+      if (!party) throw new Error("Could not add party.");
+      if (args.openingBalance > 0) {
+        await db.insert(schema.khataEntries).values({
+          accountId: account.id,
+          partyId: party.id,
+          direction: args.openingDirection,
+          amount: args.openingBalance,
+          detail: "Opening balance",
+          date: args.date,
+        });
+      }
+      ctx.invalidateQueries();
+      return { id: party.id };
+    },
+  }),
+
+  updateParty: defineAction({
+    description: "Edit a customer or supplier's name, phone and note.",
+    request: z.object({
+      token: tokenField,
+      partyId: z.number().int().positive(),
+      name: z.string().trim().min(1).max(100),
+      phone: z.string().trim().max(20),
+      address: z.string().trim().max(300).default(""),
+      note: z.string().trim().max(200),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.parties)
+        .set({ name: args.name, phone: args.phone, address: args.address, note: args.note })
+        .where(
+          and(
+            eq(schema.parties.id, args.partyId),
+            eq(schema.parties.accountId, account.id),
+          ),
+        );
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteParty: defineAction({
+    description: "Move a customer or supplier (with their khata entries) to the Recycle Bin; restore or permanently delete from there.",
+    request: z.object({
+      token: tokenField,
+      partyId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.parties)
+        .set({ deletedAt: new Date() })
+        .where(
+          and(
+            eq(schema.parties.id, args.partyId),
+            eq(schema.parties.accountId, account.id),
+          ),
+        );
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  getParty: defineAction({
+    description: "One customer/supplier with their own separate data: khata history with running balance, invoices made for them, and credit score from this account's khata history.",
+    request: z.object({
+      token: tokenField,
+      partyId: z.number().int().positive(),
+    }),
+    response: z.object({
+      party: z.object({
+        id: z.number(),
+        name: z.string(),
+        phone: z.string(),
+        kind: z.enum(["customer", "supplier"]),
+        address: z.string(),
+        note: z.string(),
+        balance: z.number(),
+        shareCode: z.string(),
+        shopId: z.number(),
+        photoUrl: z.string(),
+      }),
+      invoices: z.array(invoiceShape),
+      credit: z.object({
+        score: z.number(), grade: z.string(),
+        totalCredit: z.number(), totalRepaid: z.number(),
+        overdueCount: z.number(), overdueAmount: z.number(), dueCount: z.number(),
+      }),
+      entries: z.array(
+        z.object({
+          id: z.number(),
+          direction: z.enum(["diya", "liya"]),
+          amount: z.number(),
+          detail: z.string(),
+          date: z.string(),
+          dueDate: z.string(),
+          runningBalance: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.parties)
+        .where(
+          and(
+            eq(schema.parties.id, args.partyId),
+            eq(schema.parties.accountId, account.id),
+          ),
+        )
+        .limit(1);
+      const party = rows[0];
+      if (!party || party.deletedAt) throw new Error("Party not found.");
+      const entries = (await db
+        .select()
+        .from(schema.khataEntries)
+        .where(
+          and(
+            eq(schema.khataEntries.partyId, args.partyId),
+            eq(schema.khataEntries.accountId, account.id),
+          ),
+        )
+        .orderBy(schema.khataEntries.date, schema.khataEntries.id)).filter((x) => !x.deletedAt);
+      let running = 0;
+      const withRunning = entries.map((e) => {
+        running += e.direction === "diya" ? e.amount : -e.amount;
+        return {
+          id: e.id,
+          direction: e.direction,
+          amount: e.amount,
+          detail: e.detail,
+          date: e.date,
+          dueDate: e.dueDate,
+          runningBalance: running,
+        };
+      });
+      // Only this customer's own invoices (linked by party_id).
+      const partyInvoices = (await db
+        .select()
+        .from(schema.invoices)
+        .where(and(
+          eq(schema.invoices.accountId, account.id),
+          eq(schema.invoices.partyId, party.id),
+        ))
+        .orderBy(desc(schema.invoices.id))).filter((x) => !x.deletedAt);
+      // Credit score from this party's own khata history (same formula
+      // as the Credit Check module).
+      const today = new Date().toISOString().slice(0, 10);
+      const totalCredit = entries.filter((e) => e.direction === "diya").reduce((sum, e) => sum + e.amount, 0);
+      const totalRepaid = entries.filter((e) => e.direction === "liya").reduce((sum, e) => sum + e.amount, 0);
+      const dues = entries.filter((e) => e.direction === "diya" && e.dueDate);
+      const overdue = dues.filter((e) => e.dueDate < today && running > 0);
+      let score: number;
+      if (totalCredit <= 0) score = 50;
+      else {
+        const repaidRatio = Math.min(1, totalRepaid / totalCredit);
+        score = Math.round(35 + repaidRatio * 60);
+        score -= Math.min(25, overdue.length * 8);
+        if (running > 0 && overdue.length > 0) score -= 10;
+        score = Math.max(5, Math.min(98, score));
+      }
+      const grade = totalCredit <= 0 ? "new" : score >= 80 ? "excellent" : score >= 60 ? "good" : score >= 40 ? "average" : "risky";
+      return {
+        party: {
+          id: party.id,
+          name: party.name,
+          phone: party.phone,
+          kind: party.kind,
+          address: party.address ?? "",
+          note: party.note,
+          balance: running,
+          shareCode: party.shareCode,
+          shopId: party.shopId,
+          photoUrl: await partyPhotoUrl(ctx, party.photoBlobKey),
+        },
+        entries: withRunning.reverse(),
+        invoices: partyInvoices.map(invoiceOut),
+        credit: {
+          score, grade, totalCredit, totalRepaid,
+          overdueCount: overdue.length,
+          overdueAmount: overdue.reduce((sum, e) => sum + e.amount, 0),
+          dueCount: dues.length,
+        },
+      };
+    },
+  }),
+
+  addEntry: defineAction({
+    description: "Add a khata entry: diya (gave goods/money) or liya (received payment).",
+    request: z.object({
+      token: tokenField,
+      partyId: z.number().int().positive(),
+      direction: z.enum(["diya", "liya"]),
+      amount: z.number().positive().max(1_000_000_000),
+      detail: z.string().trim().max(300).default(""),
+      date: dateField,
+      dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal("")).default(""),
+    }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.parties)
+        .where(
+          and(
+            eq(schema.parties.id, args.partyId),
+            eq(schema.parties.accountId, account.id),
+          ),
+        )
+        .limit(1);
+      if (!rows[0]) throw new Error("Party not found.");
+      const inserted = await db
+        .insert(schema.khataEntries)
+        .values({
+          accountId: account.id,
+          partyId: args.partyId,
+          direction: args.direction,
+          amount: args.amount,
+          detail: args.detail,
+          dueDate: args.dueDate,
+          date: args.date,
+        })
+        .returning();
+      const row = inserted[0];
+      if (!row) throw new Error("Could not save entry.");
+      ctx.invalidateQueries();
+      return { id: row.id };
+    },
+  }),
+
+  deleteEntry: defineAction({
+    description: "Move one khata entry to the Recycle Bin; restore or permanently delete from there.",
+    request: z.object({
+      token: tokenField,
+      entryId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.khataEntries)
+        .set({ deletedAt: new Date() })
+        .where(
+          and(
+            eq(schema.khataEntries.id, args.entryId),
+            eq(schema.khataEntries.accountId, account.id),
+          ),
+        );
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  listInvoices: defineAction({
+    description: "List all invoices for the account, newest first.",
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).optional() }),
+    response: z.object({ invoices: z.array(invoiceShape) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.invoices)
+        .where(eq(schema.invoices.accountId, account.id))
+        .orderBy(desc(schema.invoices.id));
+      const alive = rows.filter((x) => !x.deletedAt);
+      const filtered = args.shopId === undefined ? alive : alive.filter((x) => x.shopId === args.shopId);
+      return { invoices: filtered.map(invoiceOut) };
+    },
+  }),
+
+  createInvoice: defineAction({
+    description: "Create an invoice for a chosen saved customer (partyId), a manually written name, or a walk-in customer; items in any unit, a chosen theme, and optionally add the unpaid amount (baqaya) to that customer's khata.",
+    request: z.object({
+      token: tokenField,
+      // Saved customer this invoice belongs to; 0 = manual / walk-in name.
+      partyId: z.number().int().min(0).default(0),
+      customerName: z.string().trim().min(1).max(100),
+      customerPhone: z.string().trim().max(20).default(""),
+      date: dateField,
+      theme,
+      items: z.array(invoiceItem).min(1).max(100),
+      discount: z.number().min(0).max(1_000_000_000).default(0),
+      taxPercent: z.number().min(0).max(100).default(0),
+      paid: z.number().min(0).max(1_000_000_000).default(0),
+      note: z.string().trim().max(300).default(""),
+      khataPartyId: z.number().int().positive().nullable().default(null),
+      shopId: z.number().int().min(0).default(0),
+    }),
+    response: z.object({ invoice: invoiceShape }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      await assertValidUnits(ctx, account.id, args.items.map((i) => i.unit));
+      const db = ctx.db<typeof schema>();
+      const subtotal = args.items.reduce((s, i) => s + i.qty * i.rate, 0);
+      const afterDiscount = Math.max(0, subtotal - args.discount);
+      const total = afterDiscount + (afterDiscount * args.taxPercent) / 100;
+      // A linked invoice always carries the saved customer's own
+      // name/number, so print/PDF/WhatsApp match their record.
+      let customerName = args.customerName;
+      let customerPhone = args.customerPhone;
+      if (args.partyId > 0) {
+        const partyRows = await db
+          .select()
+          .from(schema.parties)
+          .where(and(
+            eq(schema.parties.id, args.partyId),
+            eq(schema.parties.accountId, account.id),
+          ))
+          .limit(1);
+        const party = partyRows[0];
+        if (!party || party.deletedAt) throw new Error("Customer not found.");
+        customerName = party.name;
+        customerPhone = party.phone;
+      }
+      const existing = await db
+        .select()
+        .from(schema.invoices)
+        .where(eq(schema.invoices.accountId, account.id))
+        .orderBy(desc(schema.invoices.number))
+        .limit(1);
+      const number = (existing[0]?.number ?? 0) + 1;
+      const inserted = await db
+        .insert(schema.invoices)
+        .values({
+          accountId: account.id,
+          shopId: args.shopId,
+          number,
+          partyId: args.partyId,
+          customerName,
+          customerPhone,
+          date: args.date,
+          theme: args.theme,
+          itemsJson: JSON.stringify(args.items),
+          subtotal,
+          discount: args.discount,
+          taxPercent: args.taxPercent,
+          total,
+          paid: Math.min(args.paid, total),
+          note: args.note,
+        })
+        .returning();
+      const row = inserted[0];
+      if (!row) throw new Error("Could not save invoice.");
+      const due = total - Math.min(args.paid, total);
+      if (args.khataPartyId && due > 0) {
+        const partyRows = await db
+          .select()
+          .from(schema.parties)
+          .where(
+            and(
+              eq(schema.parties.id, args.khataPartyId),
+              eq(schema.parties.accountId, account.id),
+            ),
+          )
+          .limit(1);
+        if (partyRows[0]) {
+          await db.insert(schema.khataEntries).values({
+            accountId: account.id,
+            partyId: args.khataPartyId,
+            direction: "diya",
+            amount: due,
+            detail: `Invoice #${number} due amount`,
+            date: args.date,
+          });
+        }
+      }
+      ctx.invalidateQueries();
+      return { invoice: invoiceOut(row) };
+    },
+  }),
+
+  updateInvoicePaid: defineAction({
+    description: "Record how much of an invoice has been paid.",
+    request: z.object({
+      token: tokenField,
+      invoiceId: z.number().int().positive(),
+      paid: z.number().min(0).max(1_000_000_000),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.invoices)
+        .where(
+          and(
+            eq(schema.invoices.id, args.invoiceId),
+            eq(schema.invoices.accountId, account.id),
+          ),
+        )
+        .limit(1);
+      const inv = rows[0];
+      if (!inv) throw new Error("Invoice not found.");
+      await db
+        .update(schema.invoices)
+        .set({ paid: Math.min(args.paid, inv.total) })
+        .where(eq(schema.invoices.id, inv.id));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteInvoice: defineAction({
+    description: "Move an invoice to the Recycle Bin; restore or permanently delete from there.",
+    request: z.object({
+      token: tokenField,
+      invoiceId: z.number().int().positive(),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.invoices)
+        .set({ deletedAt: new Date() })
+        .where(
+          and(
+            eq(schema.invoices.id, args.invoiceId),
+            eq(schema.invoices.accountId, account.id),
+          ),
+        );
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  askAssistant: defineAction({
+    description: "Ask the AI assistant a question answered from this account's real khata and invoice data.",
+    request: z.object({
+      token: tokenField,
+      question: z.string().trim().min(1).max(1000),
+      today: dateField,
+      language: languageEnum.default("en"),
+    }),
+    response: z.object({ answer: z.string() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const { parties, entries, balance } = await partyBalances(ctx, account.id);
+      const invoices = (await db
+        .select()
+        .from(schema.invoices)
+        .where(eq(schema.invoices.accountId, account.id))
+        .orderBy(desc(schema.invoices.id))
+        .limit(60)).filter((x) => !x.deletedAt).slice(0, 30);
+      const nameById = new Map(parties.map((p) => [p.id, p.name]));
+      const partyLines = parties
+        .map((p) => {
+          const b = balance.get(p.id) ?? 0;
+          const label =
+            b > 0
+              ? `lena hai ${account.currency} ${Math.round(b)}`
+              : b < 0
+                ? `dena hai ${account.currency} ${Math.round(-b)}`
+                : "balance zero";
+          return `- ${p.name} (${p.kind}): ${label}`;
+        })
+        .join("\n");
+      const entryLines = entries
+        .slice(0, 25)
+        .map(
+          (e) =>
+            `- ${e.date} ${nameById.get(e.partyId) ?? "?"} ${e.direction} ${account.currency} ${Math.round(e.amount)} ${e.detail}`,
+        )
+        .join("\n");
+      const invoiceLines = invoices
+        .map(
+          (i) =>
+            `- Invoice #${i.number} ${i.date} ${i.customerName}: total ${account.currency} ${Math.round(i.total)}, paid ${account.currency} ${Math.round(i.paid)}, baqaya ${account.currency} ${Math.round(i.total - i.paid)}`,
+        )
+        .join("\n");
+      const prompt = [
+        `You are the AI assistant inside SmartKhata, a khata (ledger) and invoice app for a business in ${COUNTRY_DEFAULTS[account.country]?.name ?? "Pakistan"}.`,
+        `Business: ${account.shopName} (${account.businessType}${account.businessDetail ? `, ${account.businessDetail}` : ""})${account.city ? `, ${account.city}` : ""}. Today is ${args.today}. Currency is ${account.currency}.`,
+        `Answer the owner's question using ONLY the data below. If the data does not contain the answer, say so plainly. Never invent names, amounts or dates. Reply in ${LANG_NAMES[args.language] ?? "English"} (the app language chosen by the owner), unless the question is clearly in another language, then reply in that language. Keep it short and practical; use bullet points for lists.`,
+        ``,
+        `PARTY BALANCES (lena hai = they owe the business, dena hai = business owes them):`,
+        partyLines || "(no parties yet)",
+        ``,
+        `RECENT KHATA ENTRIES (diya = gave, liya = received):`,
+        entryLines || "(none)",
+        ``,
+        `RECENT INVOICES:`,
+        invoiceLines || "(none)",
+        ``,
+        `Owner's question: ${args.question}`,
+      ].join("\n");
+      const gate = await aiGate(ctx, account);
+      if (!gate.key && gate.reason === "limit") {
+        return { answer: aiMsg(AI_LIMIT_MSG, args.language) };
+      }
+      try {
+        if (gate.key) {
+          try { return { answer: await geminiGenerate(gate.key, prompt) }; } catch { /* fall back to built-in */ }
+        }
+        const result = await ctx.inference.complete(prompt, {
+          schema: z.object({ answer: z.string() }),
+        });
+        return { answer: result.answer };
+      } catch {
+        return {
+          answer: !gate.key && gate.reason === "no-key"
+            ? aiMsg(AI_SETUP_MSG, args.language)
+            : "Sorry, the AI assistant could not answer right now. Please try again shortly.",
+        };
+      }
+    },
+  }),
+
+  updateLanguage: defineAction({
+    description: "Save the account owner's chosen app language.",
+    request: z.object({ token: tokenField, language: languageEnum }),
+    response: z.object({ account: accountShape }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const updated = await db.update(schema.accounts).set({ language: args.language }).where(eq(schema.accounts.id, account.id)).returning();
+      ctx.invalidateQueries();
+      return { account: await accountOut(ctx, updated[0] ?? account) };
+    },
+  }),
+
+  updateSettings: defineAction({
+    description: "Save currency, payment details, appearance and other account settings.",
+    request: z.object({
+      token: tokenField,
+      currency: z.string().trim().max(10).optional(),
+      easypaisa: z.string().trim().max(40).optional(),
+      jazzcash: z.string().trim().max(40).optional(),
+      bankDetails: z.string().trim().max(500).optional(),
+      appearance: z.enum(["system", "light", "dark"]).optional(),
+      cardTheme: cardThemeEnum.optional(),
+      bigFont: z.boolean().optional(),
+      guideSeen: z.boolean().optional(),
+    }),
+    response: z.object({ account: accountShape }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const updated = await db.update(schema.accounts).set({
+        currency: args.currency ?? account.currency,
+        easypaisa: args.easypaisa ?? account.easypaisa,
+        jazzcash: args.jazzcash ?? account.jazzcash,
+        bankDetails: args.bankDetails ?? account.bankDetails,
+        appearance: args.appearance ?? account.appearance,
+        cardTheme: args.cardTheme ?? account.cardTheme,
+        bigFont: args.bigFont === undefined ? account.bigFont : args.bigFont ? 1 : 0,
+        guideSeen: args.guideSeen === undefined ? account.guideSeen : args.guideSeen ? 1 : 0,
+      }).where(eq(schema.accounts.id, account.id)).returning();
+      ctx.invalidateQueries();
+      return { account: await accountOut(ctx, updated[0] ?? account) };
+    },
+  }),
+
+  setOwnerGeminiKey: defineAction({
+    description: "Owner only: save, replace or remove (empty key) the single APP-level Gemini API key used server-side by every user's AI assistant. Stored as app config, not on any user account, and never returned to any client.",
+    request: z.object({ token: tokenField, key: z.string().trim().max(200) }),
+    response: z.object({ account: accountShape }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      if (!account.isOwner) throw new Error("Only the app owner can change the Gemini API key.");
+      if (args.key && (args.key.length < 10 || /\s/.test(args.key))) {
+        throw new Error("That does not look like a valid API key. Please paste the full key.");
+      }
+      const db = ctx.db<typeof schema>();
+      const existing = await db.select().from(schema.appSettings)
+        .where(eq(schema.appSettings.settingKey, GEMINI_SETTING_KEY)).limit(1);
+      if (existing[0]) {
+        await db.update(schema.appSettings).set({ settingValue: args.key })
+          .where(eq(schema.appSettings.id, existing[0].id));
+      } else {
+        await db.insert(schema.appSettings).values({ settingKey: GEMINI_SETTING_KEY, settingValue: args.key });
+      }
+      ctx.invalidateQueries();
+      return { account: await accountOut(ctx, account) };
+    },
+  }),
+
+  listShops: defineAction({
+    description: "List shops/branches for the account (id 0 is the main shop).",
+    request: z.object({ token: tokenField }),
+    response: z.object({ shops: z.array(z.object({ id: z.number(), name: z.string(), city: z.string() })) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.shops).where(eq(schema.shops.accountId, account.id));
+      return { shops: [{ id: 0, name: account.shopName, city: account.city }, ...rows.map((r) => ({ id: r.id, name: r.name, city: r.city }))] };
+    },
+  }),
+
+  addShop: defineAction({
+    description: "Add a shop/branch.",
+    request: z.object({ token: tokenField, name: z.string().trim().min(1).max(100), city: z.string().trim().max(60).default("") }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const inserted = await db.insert(schema.shops).values({ accountId: account.id, name: args.name, city: args.city }).returning();
+      ctx.invalidateQueries();
+      return { id: inserted[0]?.id ?? 0 };
+    },
+  }),
+
+  deleteShop: defineAction({
+    description: "Delete a shop/branch (its records stay under the main shop filter).",
+    request: z.object({ token: tokenField, shopId: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.shops).where(and(eq(schema.shops.id, args.shopId), eq(schema.shops.accountId, account.id)));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  listCustomUnits: defineAction({
+    description: "List this account's own custom units (name + short code) for the stock/invoice unit picker.",
+    request: z.object({ token: tokenField }),
+    response: z.object({ units: z.array(z.object({ id: z.number(), name: z.string(), code: z.string(), value: z.string() })) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.customUnits).where(eq(schema.customUnits.accountId, account.id)).orderBy(schema.customUnits.id);
+      return { units: rows.map((r) => ({ id: r.id, name: r.name, code: r.code, value: customUnitValue(r.name, r.code) })) };
+    },
+  }),
+
+  addCustomUnit: defineAction({
+    description: "Create a custom unit (name + short code) saved on this account, then usable in stock, invoice and quotation items.",
+    request: z.object({ token: tokenField, name: z.string().trim().min(1).max(30), code: z.string().trim().max(12).default("") }),
+    response: z.object({ unit: z.object({ id: z.number(), name: z.string(), code: z.string(), value: z.string() }) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const name = args.name.replace(/\s+/g, " ").trim();
+      const code = (args.code.trim() || name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "")).slice(0, 12);
+      if (!name || !code || !/^[\p{L}\p{N}._-]+$/u.test(code)) {
+        throw new Error("Write a unit name and a short code (letters/numbers only).");
+      }
+      const taken = new Set<string>();
+      for (const u of BUILTIN_UNITS) { taken.add(u.value); taken.add(u.code); taken.add(u.name.toLowerCase()); }
+      const rows = await db.select().from(schema.customUnits).where(eq(schema.customUnits.accountId, account.id));
+      for (const r of rows) { taken.add(r.name.toLowerCase()); taken.add(r.code.toLowerCase()); }
+      if (taken.has(name.toLowerCase()) || taken.has(code.toLowerCase())) {
+        throw new Error("This unit already exists.");
+      }
+      const inserted = await db.insert(schema.customUnits).values({ accountId: account.id, name, code }).returning();
+      const row = inserted[0];
+      if (!row) throw new Error("Could not save the unit.");
+      ctx.invalidateQueries();
+      return { unit: { id: row.id, name: row.name, code: row.code, value: customUnitValue(row.name, row.code) } };
+    },
+  }),
+
+  listStock: defineAction({
+    description: "List stock items for a shop.",
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0) }),
+    response: z.object({ items: z.array(z.object({ id: z.number(), name: z.string(), qty: z.number(), unit: z.string(), costPrice: z.number(), salePrice: z.number(), lowStockAt: z.number(), barcode: z.string(), isFavorite: z.boolean() })) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.stockItems).where(eq(schema.stockItems.accountId, account.id));
+      const items = rows.filter((r) => r.shopId === args.shopId).map((r) => ({ id: r.id, name: r.name, qty: r.qty, unit: r.unit, costPrice: r.costPrice, salePrice: r.salePrice, lowStockAt: r.lowStockAt, barcode: r.barcode, isFavorite: Boolean(r.isFavorite) }));
+      items.sort((a, b) => Number(b.isFavorite) - Number(a.isFavorite) || a.name.localeCompare(b.name));
+      return { items };
+    },
+  }),
+
+  saveStockItem: defineAction({
+    description: "Add or edit a stock item with quantity, unit (built-in like tola/mann/than or the account's custom unit), prices, low-stock level and barcode.",
+    request: z.object({ token: tokenField, id: z.number().int().positive().nullable().default(null), shopId: z.number().int().min(0).default(0), name: z.string().trim().min(1).max(120), qty: z.number().min(0).max(1000000), unit, costPrice: z.number().min(0).max(100000000).default(0), salePrice: z.number().min(0).max(100000000).default(0), lowStockAt: z.number().min(0).max(1000000).default(5), barcode: z.string().trim().max(80).default(""), isFavorite: z.boolean().default(false) }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      await assertValidUnits(ctx, account.id, [args.unit]);
+      const db = ctx.db<typeof schema>();
+      const values = { accountId: account.id, shopId: args.shopId, name: args.name, qty: args.qty, unit: args.unit, costPrice: args.costPrice, salePrice: args.salePrice, lowStockAt: args.lowStockAt, barcode: args.barcode, isFavorite: args.isFavorite ? 1 : 0 };
+      if (args.id) {
+        await db.update(schema.stockItems).set(values).where(and(eq(schema.stockItems.id, args.id), eq(schema.stockItems.accountId, account.id)));
+        ctx.invalidateQueries();
+        return { id: args.id };
+      }
+      const inserted = await db.insert(schema.stockItems).values(values).returning();
+      ctx.invalidateQueries();
+      return { id: inserted[0]?.id ?? 0 };
+    },
+  }),
+
+  deleteStockItem: defineAction({
+    description: "Delete a stock item.",
+    request: z.object({ token: tokenField, id: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.stockItems).where(and(eq(schema.stockItems.id, args.id), eq(schema.stockItems.accountId, account.id)));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  lookupBarcode: defineAction({
+    description: "Find a stock item by barcode/code.",
+    request: z.object({ token: tokenField, code: z.string().trim().min(1).max(80) }),
+    response: z.object({ item: z.object({ id: z.number(), name: z.string(), qty: z.number(), unit: z.string(), salePrice: z.number(), barcode: z.string() }).nullable() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.stockItems).where(eq(schema.stockItems.accountId, account.id));
+      const found = rows.find((r) => r.barcode && r.barcode === args.code);
+      return { item: found ? { id: found.id, name: found.name, qty: found.qty, unit: found.unit, salePrice: found.salePrice, barcode: found.barcode } : null };
+    },
+  }),
+
+  listCash: defineAction({
+    description: "Cash book entries and cash-in-hand balance for a shop.",
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0) }),
+    response: z.object({ balance: z.number(), entries: z.array(z.object({ id: z.number(), direction: z.enum(["in", "out"]), amount: z.number(), detail: z.string(), date: z.string() })) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.cashEntries).where(eq(schema.cashEntries.accountId, account.id)).orderBy(desc(schema.cashEntries.id));
+      const entries = rows.filter((r) => r.shopId === args.shopId);
+      const balance = entries.reduce((s, e) => s + (e.direction === "in" ? e.amount : -e.amount), 0);
+      return { balance, entries: entries.map((e) => ({ id: e.id, direction: e.direction, amount: e.amount, detail: e.detail, date: e.date })) };
+    },
+  }),
+
+  addCashEntry: defineAction({
+    description: "Add a cash in / cash out entry.",
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0), direction: z.enum(["in", "out"]), amount: z.number().positive().max(1000000000), detail: z.string().trim().max(300).default(""), date: dateField }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const inserted = await db.insert(schema.cashEntries).values({ accountId: account.id, shopId: args.shopId, direction: args.direction, amount: args.amount, detail: args.detail, date: args.date }).returning();
+      ctx.invalidateQueries();
+      return { id: inserted[0]?.id ?? 0 };
+    },
+  }),
+
+  deleteCashEntry: defineAction({
+    description: "Delete a cash book entry.",
+    request: z.object({ token: tokenField, id: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.cashEntries).where(and(eq(schema.cashEntries.id, args.id), eq(schema.cashEntries.accountId, account.id)));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  listStaff: defineAction({
+    description: "Staff list with attendance, advance and salary totals.",
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0), month: z.string().regex(/^\d{4}-\d{2}$/) }),
+    response: z.object({ staff: z.array(z.object({ id: z.number(), name: z.string(), phone: z.string(), role: z.string(), salary: z.number(), presentDays: z.number(), absentDays: z.number(), advanceTotal: z.number(), salaryPaid: z.number() })) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const members = (await db.select().from(schema.staffMembers).where(eq(schema.staffMembers.accountId, account.id))).filter((m) => m.shopId === args.shopId);
+      const records = await db.select().from(schema.staffRecords).where(eq(schema.staffRecords.accountId, account.id));
+      return { staff: members.map((m) => {
+        const mine = records.filter((r) => r.staffId === m.id && r.date.startsWith(args.month));
+        return { id: m.id, name: m.name, phone: m.phone, role: m.role, salary: m.salary,
+          presentDays: mine.filter((r) => r.type === "attendance" && r.status === "present").length,
+          absentDays: mine.filter((r) => r.type === "attendance" && r.status === "absent").length,
+          advanceTotal: mine.filter((r) => r.type === "advance").reduce((s, r) => s + r.amount, 0),
+          salaryPaid: mine.filter((r) => r.type === "salary").reduce((s, r) => s + r.amount, 0) };
+      }) };
+    },
+  }),
+
+  addStaff: defineAction({
+    description: "Add a staff member.",
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0), name: z.string().trim().min(1).max(100), phone: z.string().trim().max(20).default(""), role: z.string().trim().max(60).default(""), salary: z.number().min(0).max(100000000).default(0) }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const inserted = await db.insert(schema.staffMembers).values({ accountId: account.id, shopId: args.shopId, name: args.name, phone: args.phone, role: args.role, salary: args.salary }).returning();
+      ctx.invalidateQueries();
+      return { id: inserted[0]?.id ?? 0 };
+    },
+  }),
+
+  deleteStaff: defineAction({
+    description: "Delete a staff member and their records.",
+    request: z.object({ token: tokenField, id: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.staffRecords).where(and(eq(schema.staffRecords.staffId, args.id), eq(schema.staffRecords.accountId, account.id)));
+      await db.delete(schema.staffMembers).where(and(eq(schema.staffMembers.id, args.id), eq(schema.staffMembers.accountId, account.id)));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  addStaffRecord: defineAction({
+    description: "Mark attendance or record salary/advance for a staff member.",
+    request: z.object({ token: tokenField, staffId: z.number().int().positive(), type: z.enum(["attendance", "advance", "salary"]), status: z.string().trim().max(20).default(""), amount: z.number().min(0).max(100000000).default(0), note: z.string().trim().max(200).default(""), date: dateField }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const inserted = await db.insert(schema.staffRecords).values({ accountId: account.id, staffId: args.staffId, type: args.type, status: args.status, amount: args.amount, note: args.note, date: args.date }).returning();
+      ctx.invalidateQueries();
+      return { id: inserted[0]?.id ?? 0 };
+    },
+  }),
+
+  listQuotations: defineAction({
+    description: "List quotations/estimates for a shop.",
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0) }),
+    response: z.object({ quotations: z.array(z.object({ id: z.number(), number: z.number(), customerName: z.string(), customerPhone: z.string(), date: z.string(), theme: z.string(), items: z.array(invoiceItem), subtotal: z.number(), discount: z.number(), taxPercent: z.number(), total: z.number(), note: z.string(), convertedInvoiceId: z.number() })) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.quotations).where(eq(schema.quotations.accountId, account.id)).orderBy(desc(schema.quotations.id));
+      return { quotations: rows.filter((r) => r.shopId === args.shopId).map((r) => ({ id: r.id, number: r.number, customerName: r.customerName, customerPhone: r.customerPhone, date: r.date, theme: r.theme, items: parseItems(r.itemsJson), subtotal: r.subtotal, discount: r.discount, taxPercent: r.taxPercent, total: r.total, note: r.note, convertedInvoiceId: r.convertedInvoiceId })) };
+    },
+  }),
+
+  createQuotation: defineAction({
+    description: "Create a quotation/estimate with items, units and theme like an invoice.",
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0), customerName: z.string().trim().min(1).max(100), customerPhone: z.string().trim().max(20).default(""), date: dateField, theme, items: z.array(invoiceItem).min(1).max(100), discount: z.number().min(0).max(1000000000).default(0), taxPercent: z.number().min(0).max(100).default(0), note: z.string().trim().max(300).default("") }),
+    response: z.object({ id: z.number(), number: z.number(), total: z.number() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      await assertValidUnits(ctx, account.id, args.items.map((i) => i.unit));
+      const db = ctx.db<typeof schema>();
+      const subtotal = args.items.reduce((s, i) => s + i.qty * i.rate, 0);
+      const after = Math.max(0, subtotal - args.discount);
+      const total = after + (after * args.taxPercent) / 100;
+      const existing = await db.select().from(schema.quotations).where(eq(schema.quotations.accountId, account.id)).orderBy(desc(schema.quotations.number)).limit(1);
+      const number = (existing[0]?.number ?? 0) + 1;
+      const inserted = await db.insert(schema.quotations).values({ accountId: account.id, shopId: args.shopId, number, customerName: args.customerName, customerPhone: args.customerPhone, date: args.date, theme: args.theme, itemsJson: JSON.stringify(args.items), subtotal, discount: args.discount, taxPercent: args.taxPercent, total, note: args.note }).returning();
+      ctx.invalidateQueries();
+      return { id: inserted[0]?.id ?? 0, number, total };
+    },
+  }),
+
+  convertQuotation: defineAction({
+    description: "Convert a quotation into an invoice in one tap.",
+    request: z.object({ token: tokenField, quotationId: z.number().int().positive(), date: dateField }),
+    response: z.object({ invoice: invoiceShape }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.quotations).where(and(eq(schema.quotations.id, args.quotationId), eq(schema.quotations.accountId, account.id))).limit(1);
+      const q = rows[0];
+      if (!q) throw new Error("Quotation not found.");
+      const existing = await db.select().from(schema.invoices).where(eq(schema.invoices.accountId, account.id)).orderBy(desc(schema.invoices.number)).limit(1);
+      const number = (existing[0]?.number ?? 0) + 1;
+      const themeVal = theme.safeParse(q.theme).success ? (q.theme as z.infer<typeof theme>) : "green";
+      const inserted = await db.insert(schema.invoices).values({ accountId: account.id, shopId: q.shopId, number, customerName: q.customerName, customerPhone: q.customerPhone, date: args.date, theme: themeVal, itemsJson: q.itemsJson, subtotal: q.subtotal, discount: q.discount, taxPercent: q.taxPercent, total: q.total, paid: 0, note: q.note }).returning();
+      const inv = inserted[0];
+      if (!inv) throw new Error("Could not convert quotation.");
+      await db.update(schema.quotations).set({ convertedInvoiceId: inv.id }).where(eq(schema.quotations.id, q.id));
+      ctx.invalidateQueries();
+      return { invoice: invoiceOut(inv) };
+    },
+  }),
+
+  deleteQuotation: defineAction({
+    description: "Delete a quotation.",
+    request: z.object({ token: tokenField, id: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.quotations).where(and(eq(schema.quotations.id, args.id), eq(schema.quotations.accountId, account.id)));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  listDues: defineAction({
+    description: "Upcoming and overdue khata dues with party phone for WhatsApp reminders.",
+    request: z.object({ token: tokenField, today: dateField, shopId: z.number().int().min(0).optional() }),
+    response: z.object({ dues: z.array(z.object({ entryId: z.number(), partyId: z.number(), partyName: z.string(), phone: z.string(), amount: z.number(), detail: z.string(), date: z.string(), dueDate: z.string(), overdue: z.boolean() })) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const { parties, entries } = await partyBalances(ctx, account.id, args.shopId);
+      const byId = new Map(parties.map((p) => [p.id, p]));
+      const dues = entries
+        .filter((e) => e.direction === "diya" && e.dueDate && byId.has(e.partyId))
+        .map((e) => ({ entryId: e.id, partyId: e.partyId, partyName: byId.get(e.partyId)?.name ?? "", phone: byId.get(e.partyId)?.phone ?? "", amount: e.amount, detail: e.detail, date: e.date, dueDate: e.dueDate, overdue: e.dueDate < args.today }))
+        .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+      return { dues };
+    },
+  }),
+
+  listPaymentRequests: defineAction({
+    description: "List online payment requests.",
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0) }),
+    response: z.object({ requests: z.array(z.object({ id: z.number(), partyId: z.number(), customerName: z.string(), customerPhone: z.string(), amount: z.number(), method: z.string(), note: z.string(), status: z.enum(["pending", "received"]), date: z.string() })) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.paymentRequests).where(eq(schema.paymentRequests.accountId, account.id)).orderBy(desc(schema.paymentRequests.id));
+      return { requests: rows.filter((r) => r.shopId === args.shopId).map((r) => ({ id: r.id, partyId: r.partyId, customerName: r.customerName, customerPhone: r.customerPhone, amount: r.amount, method: r.method, note: r.note, status: r.status, date: r.date })) };
+    },
+  }),
+
+  createPaymentRequest: defineAction({
+    description: "Create a payment request with Easypaisa/JazzCash/bank/IBAN method and amount.",
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0), partyId: z.number().int().min(0).default(0), customerName: z.string().trim().min(1).max(100), customerPhone: z.string().trim().max(20).default(""), amount: z.number().positive().max(1000000000), method: z.string().trim().min(1).max(40), note: z.string().trim().max(300).default(""), date: dateField }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const inserted = await db.insert(schema.paymentRequests).values({ accountId: account.id, shopId: args.shopId, partyId: args.partyId, customerName: args.customerName, customerPhone: args.customerPhone, amount: args.amount, method: args.method, note: args.note, date: args.date }).returning();
+      ctx.invalidateQueries();
+      return { id: inserted[0]?.id ?? 0 };
+    },
+  }),
+
+  markPaymentReceived: defineAction({
+    description: "Mark a payment request received and record it in khata (if party) and cash book.",
+    request: z.object({ token: tokenField, id: z.number().int().positive(), date: dateField }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.paymentRequests).where(and(eq(schema.paymentRequests.id, args.id), eq(schema.paymentRequests.accountId, account.id))).limit(1);
+      const req = rows[0];
+      if (!req) throw new Error("Payment request not found.");
+      if (req.status !== "received") {
+        await db.update(schema.paymentRequests).set({ status: "received" }).where(eq(schema.paymentRequests.id, req.id));
+        if (req.partyId > 0) {
+          await db.insert(schema.khataEntries).values({ accountId: account.id, partyId: req.partyId, direction: "liya", amount: req.amount, detail: `${req.method} payment received`, date: args.date });
+        }
+        await db.insert(schema.cashEntries).values({ accountId: account.id, shopId: req.shopId, direction: "in", amount: req.amount, detail: `${req.method} from ${req.customerName}`, date: args.date });
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deletePaymentRequest: defineAction({
+    description: "Delete a payment request.",
+    request: z.object({ token: tokenField, id: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.paymentRequests).where(and(eq(schema.paymentRequests.id, args.id), eq(schema.paymentRequests.accountId, account.id)));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  getReport: defineAction({
+    description: "Daily/monthly sales, received, due, cash and estimated profit summary.",
+    request: z.object({ token: tokenField, today: dateField, shopId: z.number().int().min(0).optional() }),
+    response: z.object({ todaySale: z.number(), monthSale: z.number(), monthReceived: z.number(), monthDue: z.number(), monthProfit: z.number(), invoiceCount: z.number(), cashIn: z.number(), cashOut: z.number(), cashBalance: z.number(), lena: z.number(), dena: z.number(), daily: z.array(z.object({ date: z.string(), sale: z.number() })) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const month = args.today.slice(0, 7);
+      const allInv = (await db.select().from(schema.invoices).where(eq(schema.invoices.accountId, account.id))).filter((x) => !x.deletedAt);
+      const invoices = args.shopId === undefined ? allInv : allInv.filter((x) => x.shopId === args.shopId);
+      const monthInv = invoices.filter((x) => x.date.startsWith(month));
+      const stock = await db.select().from(schema.stockItems).where(eq(schema.stockItems.accountId, account.id));
+      const costByName = new Map(stock.map((s) => [s.name.trim().toLowerCase(), s.costPrice]));
+      let profit = 0;
+      for (const inv of monthInv) {
+        for (const item of parseItems(inv.itemsJson)) {
+          const cost = costByName.get(item.name.trim().toLowerCase());
+          if (cost !== undefined) profit += (item.rate - cost) * item.qty;
+        }
+      }
+      const allCash = await db.select().from(schema.cashEntries).where(eq(schema.cashEntries.accountId, account.id));
+      const cash = (args.shopId === undefined ? allCash : allCash.filter((x) => x.shopId === args.shopId)).filter((x) => x.date.startsWith(month));
+      const { parties, balance } = await partyBalances(ctx, account.id, args.shopId);
+      let lena = 0; let dena = 0;
+      for (const p of parties) { const b = balance.get(p.id) ?? 0; if (b > 0) lena += b; else dena += -b; }
+      const dailyMap = new Map<string, number>();
+      for (const inv of monthInv) dailyMap.set(inv.date, (dailyMap.get(inv.date) ?? 0) + inv.total);
+      return {
+        todaySale: invoices.filter((x) => x.date === args.today).reduce((s, x) => s + x.total, 0),
+        monthSale: monthInv.reduce((s, x) => s + x.total, 0),
+        monthReceived: monthInv.reduce((s, x) => s + x.paid, 0),
+        monthDue: monthInv.reduce((s, x) => s + Math.max(0, x.total - x.paid), 0),
+        monthProfit: profit,
+        invoiceCount: monthInv.length,
+        cashIn: cash.filter((x) => x.direction === "in").reduce((s, x) => s + x.amount, 0),
+        cashOut: cash.filter((x) => x.direction === "out").reduce((s, x) => s + x.amount, 0),
+        cashBalance: cash.reduce((s, x) => s + (x.direction === "in" ? x.amount : -x.amount), 0),
+        lena, dena,
+        daily: [...dailyMap.entries()].sort().map(([date, sale]) => ({ date, sale })),
+      };
+    },
+  }),
+
+  listStaffAccess: defineAction({
+    description: "List staff limited-access logins (PINs are never returned).",
+    request: z.object({ token: tokenField }),
+    response: z.object({ staff: z.array(z.object({ id: z.number(), name: z.string(), permissions: z.record(z.string(), z.boolean()) })) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.staffAccess).where(eq(schema.staffAccess.accountId, account.id));
+      return { staff: rows.map((r) => { let perms: Record<string, boolean> = {}; try { perms = JSON.parse(r.permissionsJson) as Record<string, boolean>; } catch { perms = {}; } return { id: r.id, name: r.name, permissions: perms }; }) };
+    },
+  }),
+
+  createStaffAccess: defineAction({
+    description: "Create a staff PIN login with limited permissions.",
+    request: z.object({ token: tokenField, name: z.string().trim().min(1).max(80), pin: z.string().trim().min(4).max(12), permissions: z.record(z.string(), z.boolean()) }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const salt = crypto.randomUUID();
+      const pinHash = await sha256(`${salt}:${args.pin}`);
+      const inserted = await db.insert(schema.staffAccess).values({ accountId: account.id, name: args.name, pinHash, salt, permissionsJson: JSON.stringify(args.permissions) }).returning();
+      ctx.invalidateQueries();
+      return { id: inserted[0]?.id ?? 0 };
+    },
+  }),
+
+  deleteStaffAccess: defineAction({
+    description: "Delete a staff limited-access login.",
+    request: z.object({ token: tokenField, id: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      await db.delete(schema.staffAccess).where(and(eq(schema.staffAccess.id, args.id), eq(schema.staffAccess.accountId, account.id)));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  verifyStaffPin: defineAction({
+    description: "Verify a staff PIN and return its permissions for staff mode.",
+    request: z.object({ token: tokenField, pin: z.string().trim().min(4).max(12) }),
+    response: z.object({ ok: z.boolean(), name: z.string(), permissions: z.record(z.string(), z.boolean()) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.staffAccess).where(eq(schema.staffAccess.accountId, account.id));
+      for (const r of rows) {
+        if ((await sha256(`${r.salt}:${args.pin}`)) === r.pinHash) {
+          let perms: Record<string, boolean> = {}; try { perms = JSON.parse(r.permissionsJson) as Record<string, boolean>; } catch { perms = {}; }
+          return { ok: true, name: r.name, permissions: perms };
+        }
+      }
+      return { ok: false, name: "", permissions: {} };
+    },
+  }),
+
+  generateCustomerCode: defineAction({
+    description: "Generate a shareable customer balance code for a party.",
+    request: z.object({ token: tokenField, partyId: z.number().int().positive() }),
+    response: z.object({ code: z.string() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.parties).where(and(eq(schema.parties.id, args.partyId), eq(schema.parties.accountId, account.id))).limit(1);
+      const party = rows[0];
+      if (!party) throw new Error("Party not found.");
+      if (party.shareCode) return { code: party.shareCode };
+      const code = `SK-${party.id}-${crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()}`;
+      await db.update(schema.parties).set({ shareCode: code }).where(eq(schema.parties.id, party.id));
+      ctx.invalidateQueries();
+      return { code };
+    },
+  }),
+
+  getCustomerView: defineAction({
+    description: "Read-only customer ledger and balance by share code (no login needed).",
+    request: z.object({ code: z.string().trim().min(4).max(60) }),
+    response: z.object({ found: z.boolean(), shopName: z.string(), partyName: z.string(), balance: z.number(), currency: z.string(), entries: z.array(z.object({ direction: z.enum(["diya", "liya"]), amount: z.number(), detail: z.string(), date: z.string() })) }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.parties).where(eq(schema.parties.shareCode, args.code)).limit(1);
+      const party = rows[0];
+      if (!party || party.deletedAt) return { found: false, shopName: "", partyName: "", balance: 0, currency: "PKR", entries: [] };
+      const accRows = await db.select().from(schema.accounts).where(eq(schema.accounts.id, party.accountId)).limit(1);
+      const entries = (await db.select().from(schema.khataEntries).where(eq(schema.khataEntries.partyId, party.id)).orderBy(desc(schema.khataEntries.id))).filter((x) => !x.deletedAt);
+      const balance = entries.reduce((s, e) => s + (e.direction === "diya" ? e.amount : -e.amount), 0);
+      return { found: true, shopName: accRows[0]?.shopName ?? "", partyName: party.name, balance, currency: accRows[0]?.currency ?? "PKR", entries: entries.slice(0, 50).map((e) => ({ direction: e.direction, amount: e.amount, detail: e.detail, date: e.date })) };
+    },
+  }),
+
+  parseVoiceEntry: defineAction({
+    description: "Parse a spoken/typed sentence like 'Ali ko 5000 udhaar diya' into a khata entry draft for confirmation.",
+    request: z.object({ token: tokenField, text: z.string().trim().min(1).max(500), language: languageEnum.default("en") }),
+    response: z.object({ partyName: z.string(), partyId: z.number().nullable(), amount: z.number(), direction: z.enum(["diya", "liya"]), detail: z.string() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const { parties } = await partyBalances(ctx, account.id);
+      const schemaOut = z.object({ partyName: z.string(), amount: z.number(), direction: z.enum(["diya", "liya"]), detail: z.string() });
+      const prompt = `Parse this shopkeeper sentence into a khata (credit ledger) entry. "diya" means gave goods/money on credit (party owes more). "liya" means received payment. Existing parties: ${parties.map((p) => p.name).join(", ") || "(none)"}. Sentence: "${args.text}". Return partyName (match an existing party name if clearly the same person, else the name as spoken), amount as a number, direction, and a short detail.`;
+      let parsed: z.infer<typeof schemaOut>;
+      const gate = await aiGate(ctx, account);
+      if (!gate.key && gate.reason === "limit") throw new Error(aiMsg(AI_LIMIT_MSG, args.language));
+      if (gate.key) {
+        try {
+          const text = await geminiGenerate(gate.key, `${prompt}\nReply with ONLY a JSON object: {"partyName":"...","amount":0,"direction":"diya","detail":"..."}`);
+          parsed = schemaOut.parse(extractJson(text));
+        } catch {
+          parsed = await ctx.inference.complete(prompt, { schema: schemaOut });
+        }
+      } else {
+        parsed = await ctx.inference.complete(prompt, { schema: schemaOut });
+      }
+      const match = parties.find((p) => p.name.trim().toLowerCase() === parsed.partyName.trim().toLowerCase());
+      return { partyName: parsed.partyName, partyId: match?.id ?? null, amount: parsed.amount, direction: parsed.direction, detail: parsed.detail };
+    },
+  }),
+
+  analyzeBill: defineAction({
+    description: "Extract items and amounts from a bill photo into a draft for confirmation (app-level Gemini key, else built-in AI).",
+    request: z.object({ token: tokenField, dataBase64: z.string().min(10).max(8000000), mimeType: z.string().max(40), language: languageEnum.default("en") }),
+    response: z.object({ customerName: z.string(), items: z.array(z.object({ name: z.string(), qty: z.number(), rate: z.number() })), total: z.number(), note: z.string() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      if (args.mimeType !== "image/jpeg" && args.mimeType !== "image/png") throw new Error("Please upload a JPG or PNG bill photo.");
+      const schemaOut = z.object({ customerName: z.string(), items: z.array(z.object({ name: z.string(), qty: z.number(), rate: z.number() })), total: z.number(), note: z.string() });
+      const prompt = "Read this bill/invoice photo. Extract customer name if visible (else empty), line items with name, quantity and rate/price each, the total amount, and a short note. Do not invent items that are not visible.";
+      const gate = await aiGate(ctx, account);
+      if (!gate.key && gate.reason === "limit") throw new Error(aiMsg(AI_LIMIT_MSG, args.language));
+      if (gate.key) {
+        try {
+          const text = await geminiGenerate(gate.key, `${prompt}\nReply with ONLY a JSON object: {"customerName":"...","items":[{"name":"...","qty":1,"rate":0}],"total":0,"note":"..."}`, { dataBase64: args.dataBase64, mimeType: args.mimeType });
+          return schemaOut.parse(extractJson(text));
+        } catch { /* fall back */ }
+      }
+      return await ctx.inference.complete(prompt, { schema: schemaOut, images: [{ dataBase64: args.dataBase64, mimeType: args.mimeType as "image/jpeg" | "image/png" }] });
+    },
+  }),
+
+  setAppPin: defineAction({
+    description: "Set or change the optional 4-digit app PIN lock (empty pin removes it).",
+    request: z.object({ token: tokenField, pin: z.string().regex(/^(\d{4})?$/, "PIN must be exactly 4 digits.") }),
+    response: z.object({ account: accountShape }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const salt = args.pin ? crypto.randomUUID() : "";
+      const appPinHash = args.pin ? await sha256(`${salt}:${args.pin}`) : "";
+      const updated = await db.update(schema.accounts).set({ appPinHash, appPinSalt: salt }).where(eq(schema.accounts.id, account.id)).returning();
+      ctx.invalidateQueries();
+      return { account: await accountOut(ctx, updated[0] ?? account) };
+    },
+  }),
+
+  verifyAppPin: defineAction({
+    description: "Verify the 4-digit app PIN to unlock the app.",
+    request: z.object({ token: tokenField, pin: z.string().regex(/^\d{4}$/) }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      if (!account.appPinHash) return { ok: true };
+      return { ok: (await sha256(`${account.appPinSalt}:${args.pin}`)) === account.appPinHash };
+    },
+  }),
+
+  setPartyPhoto: defineAction({
+    description: "Upload or remove a customer/supplier photo (stored as an owned blob; empty data removes it).",
+    request: z.object({ token: tokenField, partyId: z.number().int().positive(), dataBase64: z.string().max(3000000).default(""), mimeType: z.string().max(40).default("image/jpeg") }),
+    response: z.object({ photoUrl: z.string() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.parties).where(and(eq(schema.parties.id, args.partyId), eq(schema.parties.accountId, account.id))).limit(1);
+      const party = rows[0];
+      if (!party) throw new Error("Party not found.");
+      if (!args.dataBase64) {
+        if (party.photoBlobKey) { try { await ctx.blobs.delete(party.photoBlobKey); } catch { /* ignore */ } }
+        await db.update(schema.parties).set({ photoBlobKey: "" }).where(eq(schema.parties.id, party.id));
+        ctx.invalidateQueries();
+        return { photoUrl: "" };
+      }
+      if (args.mimeType !== "image/jpeg" && args.mimeType !== "image/png" && args.mimeType !== "image/webp") throw new Error("Please upload a JPG or PNG photo.");
+      const binary = atob(args.dataBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const ext = args.mimeType === "image/png" ? "png" : args.mimeType === "image/webp" ? "webp" : "jpg";
+      const key = `party-photos/${account.id}-${party.id}-${crypto.randomUUID()}.${ext}`;
+      await ctx.blobs.put(key, bytes, { contentType: args.mimeType });
+      if (party.photoBlobKey) { try { await ctx.blobs.delete(party.photoBlobKey); } catch { /* ignore */ } }
+      await db.update(schema.parties).set({ photoBlobKey: key }).where(eq(schema.parties.id, party.id));
+      ctx.invalidateQueries();
+      return { photoUrl: await partyPhotoUrl(ctx, key) };
+    },
+  }),
+
+  storePdfForDownload: defineAction({
+    description: "Store a generated invoice/khata PDF in the account's own blob storage and return a real download URL (phone webviews silently block blob: downloads and file sharing, so the buttons need an https link as a reliable path).",
+    request: z.object({
+      token: tokenField,
+      filename: z.string().trim().min(1).max(120),
+      dataBase64: z.string().min(100).max(12000000),
+    }),
+    response: z.object({ url: z.string(), filename: z.string() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const binary = atob(args.dataBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const head = String.fromCharCode(...bytes.subarray(0, 5));
+      if (head !== "%PDF-") throw new Error("That file is not a PDF.");
+      const safeName = (args.filename.replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "smartkhata.pdf")
+        .slice(0, 80);
+      const filename = safeName.toLowerCase().endsWith(".pdf") ? safeName : `${safeName}.pdf`;
+      const key = `pdf-downloads/${account.id}/${crypto.randomUUID()}-${filename}`;
+      // Public blob: the returned link is sent to the customer on
+      // WhatsApp and must open the PDF with no login. The key carries
+      // a random UUID, so the link is unguessable.
+      await ctx.blobs.put(key, bytes, { contentType: "application/pdf", public: true });
+      // Keep only this account's most recent few stored PDFs.
+      try {
+        const mine = (await ctx.blobs.list(`pdf-downloads/${account.id}/`))
+          .sort((a, b) => b.createdAtMs - a.createdAtMs);
+        for (const old of mine.slice(8)) {
+          try { await ctx.blobs.delete(old.key); } catch { /* ignore */ }
+        }
+      } catch { /* cleanup is best-effort */ }
+      // Public blob URL: opens the PDF with no login, so the link can
+      // be sent to the customer on WhatsApp. 7 days gives the customer
+      // time to open it; only the account's most recent PDFs are kept.
+      const url = await ctx.blobs.getUrl(key, { expiresInSeconds: 604800, public: true });
+      return { url, filename };
+    },
+  }),
+
+  toggleStockFavorite: defineAction({
+    description: "Mark or unmark a stock item as favorite (favorites appear as one-tap chips on invoices).",
+    request: z.object({ token: tokenField, id: z.number().int().positive(), isFavorite: z.boolean() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      await db.update(schema.stockItems).set({ isFavorite: args.isFavorite ? 1 : 0 }).where(and(eq(schema.stockItems.id, args.id), eq(schema.stockItems.accountId, account.id)));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+
+  applyFinance: defineAction({
+    description: "Save a stock-finance or utility-bill-finance application. Financing activates when a lending partner is connected; this records the application with applied/coming-soon status, no approval is promised.",
+    request: z.object({
+      token: tokenField,
+      kind: z.enum(["stock", "utility"]),
+      businessName: z.string().trim().min(1).max(120),
+      amount: z.number().positive().max(1000000000),
+      purpose: z.string().trim().max(300).default(""),
+      billType: z.string().trim().max(60).default(""),
+    }),
+    response: z.object({ id: z.number(), status: z.string() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const inserted = await db.insert(schema.financeApplications).values({
+        accountId: account.id, kind: args.kind, businessName: args.businessName,
+        amount: args.amount, purpose: args.purpose, billType: args.billType, status: "applied",
+      }).returning();
+      ctx.invalidateQueries();
+      return { id: inserted[0]?.id ?? 0, status: "applied" };
+    },
+  }),
+
+  listFinanceApplications: defineAction({
+    description: "List saved financing applications with their status.",
+    request: z.object({ token: tokenField }),
+    response: z.object({ applications: z.array(z.object({
+      id: z.number(), kind: z.enum(["stock", "utility"]), businessName: z.string(),
+      amount: z.number(), purpose: z.string(), billType: z.string(), status: z.string(),
+      createdAt: z.number(),
+    })) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.financeApplications)
+        .where(eq(schema.financeApplications.accountId, account.id))
+        .orderBy(desc(schema.financeApplications.id));
+      return { applications: rows.map((r) => ({
+        id: r.id, kind: r.kind, businessName: r.businessName, amount: r.amount,
+        purpose: r.purpose, billType: r.billType, status: r.status,
+        createdAt: r.createdAt.getTime(),
+      })) };
+    },
+  }),
+
+  listRecycleBin: defineAction({
+    description: "List deleted customers/suppliers, khata entries and invoices waiting in the Recycle Bin.",
+    request: z.object({ token: tokenField }),
+    response: z.object({ items: z.array(z.object({
+      kind: z.enum(["party", "entry", "invoice"]), id: z.number(), title: z.string(),
+      detail: z.string(), amount: z.number(), deletedAt: z.number(),
+    })) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const parties = await db.select().from(schema.parties).where(eq(schema.parties.accountId, account.id));
+      const entries = await db.select().from(schema.khataEntries).where(eq(schema.khataEntries.accountId, account.id));
+      const invoices = await db.select().from(schema.invoices).where(eq(schema.invoices.accountId, account.id));
+      const partyName = new Map(parties.map((x) => [x.id, x.name]));
+      const items: { kind: "party" | "entry" | "invoice"; id: number; title: string; detail: string; amount: number; deletedAt: number }[] = [];
+      for (const x of parties) if (x.deletedAt) items.push({ kind: "party", id: x.id, title: x.name, detail: x.kind, amount: 0, deletedAt: x.deletedAt.getTime() });
+      for (const x of entries) if (x.deletedAt) items.push({ kind: "entry", id: x.id, title: partyName.get(x.partyId) ?? "—", detail: `${x.direction === "diya" ? "Gave" : "Received"} • ${x.date}${x.detail ? ` • ${x.detail}` : ""}`, amount: x.amount, deletedAt: x.deletedAt.getTime() });
+      for (const x of invoices) if (x.deletedAt) items.push({ kind: "invoice", id: x.id, title: `Invoice #${x.number} — ${x.customerName}`, detail: x.date, amount: x.total, deletedAt: x.deletedAt.getTime() });
+      items.sort((a, b) => b.deletedAt - a.deletedAt);
+      return { items };
+    },
+  }),
+
+  restoreRecycleItem: defineAction({
+    description: "Restore a deleted party, khata entry or invoice from the Recycle Bin.",
+    request: z.object({ token: tokenField, kind: z.enum(["party", "entry", "invoice"]), id: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      if (args.kind === "party") {
+        await db.update(schema.parties).set({ deletedAt: null })
+          .where(and(eq(schema.parties.id, args.id), eq(schema.parties.accountId, account.id)));
+      } else if (args.kind === "entry") {
+        await db.update(schema.khataEntries).set({ deletedAt: null })
+          .where(and(eq(schema.khataEntries.id, args.id), eq(schema.khataEntries.accountId, account.id)));
+      } else {
+        await db.update(schema.invoices).set({ deletedAt: null })
+          .where(and(eq(schema.invoices.id, args.id), eq(schema.invoices.accountId, account.id)));
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  purgeRecycleItem: defineAction({
+    description: "Permanently delete a party (with entries), khata entry or invoice from the Recycle Bin.",
+    request: z.object({ token: tokenField, kind: z.enum(["party", "entry", "invoice"]), id: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      if (args.kind === "party") {
+        const rows = await db.select().from(schema.parties)
+          .where(and(eq(schema.parties.id, args.id), eq(schema.parties.accountId, account.id))).limit(1);
+        const party = rows[0];
+        if (party?.photoBlobKey) { try { await ctx.blobs.delete(party.photoBlobKey); } catch { /* ignore */ } }
+        await db.delete(schema.khataEntries)
+          .where(and(eq(schema.khataEntries.partyId, args.id), eq(schema.khataEntries.accountId, account.id)));
+        await db.delete(schema.parties)
+          .where(and(eq(schema.parties.id, args.id), eq(schema.parties.accountId, account.id)));
+      } else if (args.kind === "entry") {
+        await db.delete(schema.khataEntries)
+          .where(and(eq(schema.khataEntries.id, args.id), eq(schema.khataEntries.accountId, account.id)));
+      } else {
+        await db.delete(schema.invoices)
+          .where(and(eq(schema.invoices.id, args.id), eq(schema.invoices.accountId, account.id)));
+      }
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  creditCheck: defineAction({
+    description: "Customer payment-behaviour scores computed from this account's own khata history: total credit, repaid, on-time vs overdue dues and current balance. Bureau credit check needs a partner and is not included.",
+    request: z.object({ token: tokenField, today: dateField }),
+    response: z.object({ customers: z.array(z.object({
+      partyId: z.number(), name: z.string(), phone: z.string(), photoUrl: z.string(),
+      score: z.number(), grade: z.string(), totalCredit: z.number(), totalRepaid: z.number(),
+      balance: z.number(), overdueCount: z.number(), overdueAmount: z.number(),
+      dueCount: z.number(), entryCount: z.number(), lastDate: z.string(),
+    })) }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const { parties, entries, balance, entryCount, lastDate } = await partyBalances(ctx, account.id);
+      const customers = [];
+      for (const party of parties) {
+        const mine = entries.filter((e) => e.partyId === party.id);
+        const totalCredit = mine.filter((e) => e.direction === "diya").reduce((sum, e) => sum + e.amount, 0);
+        const totalRepaid = mine.filter((e) => e.direction === "liya").reduce((sum, e) => sum + e.amount, 0);
+        const dues = mine.filter((e) => e.direction === "diya" && e.dueDate);
+        const overdue = dues.filter((e) => e.dueDate < args.today && (balance.get(party.id) ?? 0) > 0);
+        const bal = balance.get(party.id) ?? 0;
+        // Behaviour score 0-100 from own khata only: repayment ratio is the
+        // base; overdue dues and a long-standing balance pull it down.
+        let score: number;
+        if (totalCredit <= 0) score = 50;
+        else {
+          const repaidRatio = Math.min(1, totalRepaid / totalCredit);
+          score = Math.round(35 + repaidRatio * 60);
+          score -= Math.min(25, overdue.length * 8);
+          if (bal > 0 && overdue.length > 0) score -= 10;
+          score = Math.max(5, Math.min(98, score));
+        }
+        const grade = totalCredit <= 0 ? "new" : score >= 80 ? "excellent" : score >= 60 ? "good" : score >= 40 ? "average" : "risky";
+        customers.push({
+          partyId: party.id, name: party.name, phone: party.phone,
+          photoUrl: await partyPhotoUrl(ctx, party.photoBlobKey),
+          score, grade, totalCredit, totalRepaid, balance: bal,
+          overdueCount: overdue.length,
+          overdueAmount: overdue.reduce((sum, e) => sum + e.amount, 0),
+          dueCount: dues.length, entryCount: entryCount.get(party.id) ?? 0,
+          lastDate: lastDate.get(party.id) ?? "",
+        });
+      }
+      customers.sort((a, b) => b.totalCredit - a.totalCredit);
+      return { customers };
+    },
+  }),
+} satisfies ActionsModule;
