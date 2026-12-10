@@ -3,7 +3,7 @@ import { SafeAreaTopScrim, fileToBase64 } from "./shim";
 import {
 ArrowDownLeft, ArrowLeft, ArrowUpRight, BarChart3, Barcode, BookOpenText, Bot,
 Building2, Calculator, Camera, Check, ChevronDown, ChevronRight, ContactRound, Copy, Delete, Download, FileText, Gauge, HandCoins, Home, Landmark,
-Languages, Laptop, LayoutDashboard, Lock, LogOut, MessageCircle, Mic, MonitorSmartphone, Moon, Package, Palette, Plus, Printer, QrCode, ReceiptText, RefreshCw,
+Languages, Laptop, Mail, LayoutDashboard, Lock, LogOut, MessageCircle, Mic, MonitorSmartphone, Moon, Package, Palette, Pencil, Plus, Printer, QrCode, ReceiptText, RefreshCw,
 RotateCcw, Search, Send, Settings, Share2, ShieldCheck, Smartphone, Sparkles, Star, Store, Sun, Trash2, Undo2, UserRound,
 Users, Wallet, Wifi, WifiOff, X, Zap,
 } from "lucide-react";
@@ -14,7 +14,8 @@ import { api, type ApiResponse } from "./api";
 import { LANGUAGES, fill, isLang, langMeta, translate, type DictKey, type ExtraKey, type Lang } from "./i18n";
 import QRCode from "qrcode";
 import { logoFull, logoMark } from "./logoAssets";
-import { assertPdfBlob, blobToBase64, buildInvoicePdf, buildKhataPdf, clickDownloadLink, downloadBlob, pdfFileShareUnsupportedReason, sharePdfFile } from "./pdfShare";
+import { PRIVACY_CONTACT_EMAIL, PRIVACY_SECTIONS, PRIVACY_UPDATED } from "./privacyContent";
+import { assertPdfBlob, blobToBase64, buildInvoicePdf, buildKhataPdf, clickDownloadLink, createPdfFile, downloadBlob, pdfFileShareUnsupportedReason, sharePdfFile } from "./pdfShare";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -729,6 +730,9 @@ function CalcButton({ onUse }: { onUse: (value: string) => void }) {
 
 /* ---------------------------------- Auth ---------------------------------- */
 
+/* Public (logged-out) balance view: customer code ONLY. Name search
+   here would leak balances across shops, so it lives in the logged-in
+   CustomerBalanceSearch below, scoped to the owner's own customers. */
 function CustomerCodeView() {
   const { t, lang } = useApp();
   const [code, setCode] = useState("");
@@ -737,6 +741,7 @@ function CustomerCodeView() {
   const d = q.data;
   return (
     <div className="space-y-3">
+      <p className="text-sm text-[var(--dim)]">{t("publicCodeHint")}</p>
       <div className="flex gap-2">
         <input {...FIELDS.getCustomerView.code} aria-label={t("enterCode")} className={inputCls} value={code} onChange={(e) => setCode(e.target.value)} placeholder={t("enterCode")} />
         <button type="button" className="shrink-0 rounded-xl bg-[var(--accent)] px-4 font-semibold text-[var(--accent-ink)] disabled:opacity-50" disabled={code.trim().length < 4} onClick={() => setSubmitted(code.trim())}>{t("viewBalance")}</button>
@@ -757,6 +762,90 @@ function CustomerCodeView() {
               </div>
             ))}
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* Logged-in Customer Balance View: search the owner's OWN customers
+   by name (partial), phone number or customer code. One match shows
+   its balance + entries directly; several matches show a tappable
+   list first. The server scopes this to the session's account only. */
+function CustomerBalanceSearch({ token }: { token: string }) {
+  const { t, lang } = useApp();
+  const [query, setQuery] = useState("");
+  const [submitted, setSubmitted] = useState("");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const q = useQuery({
+    queryKey: ["customerBalanceSearch", submitted],
+    queryFn: () => api.searchCustomerBalance({ token, query: submitted }),
+    enabled: submitted.length >= 1,
+  });
+  const matches = q.data?.matches ?? [];
+  const selected = matches.find((m) => m.partyId === selectedId) ?? (matches.length === 1 ? matches[0] : undefined);
+  const currency = q.data?.currency ?? "PKR";
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-[var(--dim)]">{t("customerSearchHint")}</p>
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const value = query.trim();
+          if (!value) return;
+          setSelectedId(null);
+          setSubmitted(value);
+        }}
+      >
+        <input {...FIELDS.searchCustomerBalance.query} aria-label={t("searchCustomerName")} className={inputCls} value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("searchCustomerName")} />
+        <button type="submit" className="shrink-0 rounded-xl bg-[var(--accent)] px-4 font-semibold text-[var(--accent-ink)] disabled:opacity-50" disabled={query.trim().length < 1}>{t("viewBalance")}</button>
+      </form>
+      {q.isPending && submitted && <p className="text-sm text-[var(--dim)]">{t("loading")}</p>}
+      {q.isError && submitted && <ErrorNote text={q.error instanceof Error ? q.error.message : t("noResult")} />}
+      {q.data && matches.length === 0 && <ErrorNote text={t("noResult")} />}
+      {matches.length > 1 && !selected && (
+        <div className="divide-y divide-[var(--border)] rounded-2xl ring-1 ring-[var(--border)]">
+          {matches.map((m) => (
+            <button key={m.partyId} type="button" onClick={() => setSelectedId(m.partyId)}
+              aria-label={`${m.name} — ${t("viewBalance")}`}
+              className="flex w-full items-center justify-between gap-3 px-3 py-3 text-start">
+              <span className="min-w-0">
+                <span className="block truncate font-semibold text-[var(--text)]">{m.name}</span>
+                {m.phone && <span className="block text-sm text-[var(--dim)]">{m.phone}</span>}
+              </span>
+              <span className="shrink-0 text-end">
+                <span className="block text-xs text-[var(--dim)]">{m.balance > 0 ? t("toReceive") : m.balance < 0 ? t("toPay") : t("settled")}</span>
+                <span className="font-display font-extrabold tabular-nums text-[var(--text)]">{moneyFmt(Math.abs(m.balance), currency)}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+      {selected && (
+        <div className={cardCls}>
+          {matches.length > 1 && (
+            <button type="button" onClick={() => setSelectedId(null)} className="mb-2 flex items-center gap-1 text-sm font-semibold text-[var(--accent)]">
+              <ArrowLeft size={16} className="rtl:rotate-180" /> {t("chooseCustomer")}
+            </button>
+          )}
+          <p className="text-sm text-[var(--dim)]">{q.data?.shopName}</p>
+          <h3 className="font-display text-lg font-bold text-[var(--text)]">{selected.name}</h3>
+          {selected.phone && <p className="text-sm text-[var(--dim)]">{selected.phone}</p>}
+          <p className="mt-1 text-sm text-[var(--dim)]">{selected.balance > 0 ? t("toReceive") : selected.balance < 0 ? t("toPay") : t("settled")}</p>
+          <p className="font-display text-3xl font-extrabold tabular-nums text-[var(--text)]">{moneyFmt(Math.abs(selected.balance), currency)}</p>
+          {selected.entries.length === 0 ? (
+            <p className="mt-3 text-sm text-[var(--dim)]">{t("khataEmpty")}</p>
+          ) : (
+            <div className="mt-3 divide-y divide-[var(--border)]">
+              {selected.entries.map((e, i) => (
+                <div key={i} className="flex items-center justify-between py-2 text-sm">
+                  <span className="text-[var(--text)]">{e.detail || t(e.direction === "diya" ? "gave" : "received")} <span className="text-[var(--dim)]">• {fmtDate(e.date, lang)}</span></span>
+                  <span className={`font-bold tabular-nums ${e.direction === "diya" ? "text-[var(--amber)]" : "text-[var(--accent)]"}`}>{moneyFmt(e.amount, currency)}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -853,9 +942,75 @@ function GoogleSignInButton({ onCredential, busy }: { onCredential: (credential:
   );
 }
 
-function AuthScreen({ onToken, appTheme, setAppTheme }: { onToken: (token: string) => void; appTheme: AppTheme; setAppTheme: (t: AppTheme) => void }) {
+
+/* ------------------------- Privacy Policy (public) -------------------------
+   Same content as https://sheikhsalthub.com/privacy (Play Console URL),
+   readable without login: direct /privacy route, login/signup footer
+   link and Profile link all open this page. */
+function isPrivacyRoute(): boolean {
+  if (typeof window === "undefined") return false;
+  return /\/(privacy|privacy-policy)\/?$/.test(window.location.pathname)
+    || window.location.hash === "#privacy" || window.location.hash === "#privacy-policy";
+}
+
+function PrivacyPage({ onClose }: { onClose: () => void }) {
+  const { t } = useApp();
+  return (
+    <div className="mx-auto w-full max-w-2xl px-4 pb-12 pt-4">
+      <button type="button" onClick={onClose} className="mb-3 flex items-center gap-1.5 font-semibold text-[var(--accent)]">
+        <ArrowLeft size={18} className="rtl:rotate-180" /> SmartKhata
+      </button>
+      <div className="brand-band relative overflow-hidden rounded-[2rem] px-5 pb-6 pt-6 text-center shadow-lg">
+        <div aria-hidden className="absolute -right-8 -top-10 h-36 w-36 rounded-full bg-white/10" />
+        <div className="relative">
+          <BrandMark size={72} className="mx-auto" />
+          <h1 className="font-display mt-3 text-2xl font-extrabold text-white">{t("privacyPolicy")}</h1>
+          <p className="mt-1 text-sm text-white/90">SmartKhata — {t("privacyLastUpdated")}: {PRIVACY_UPDATED}</p>
+          <p className="mt-1 text-sm text-white/90">
+            <a href={`mailto:${PRIVACY_CONTACT_EMAIL}`} className="font-semibold text-white underline decoration-[var(--brand-gold)] decoration-2 underline-offset-2">{PRIVACY_CONTACT_EMAIL}</a>
+          </p>
+        </div>
+      </div>
+      <div className="mt-4 space-y-5 rounded-[1.75rem] bg-[var(--surface)] p-5 shadow-sm ring-1 ring-[var(--border)]">
+        {PRIVACY_SECTIONS.map((section) => (
+          <section key={section.heading}>
+            <h2 className="font-display text-lg font-bold text-[var(--text)]">{section.heading}</h2>
+            {(section.paragraphs ?? []).map((text) => (
+              <p key={text.slice(0, 40)} className="mt-1.5 leading-relaxed text-[var(--dim)]">{text}</p>
+            ))}
+            {section.bullets && (
+              <ul className="mt-1.5 list-disc space-y-1.5 ps-5 leading-relaxed text-[var(--dim)]">
+                {section.bullets.map((text) => <li key={text.slice(0, 40)}>{text}</li>)}
+              </ul>
+            )}
+          </section>
+        ))}
+      </div>
+      <p className="mt-4 text-center text-xs text-[var(--dim)]">{t("footer")}</p>
+    </div>
+  );
+}
+
+/* Visible build marker: lets the owner confirm a fresh deploy is live
+   (login footer). Bump this date on every hosting redeploy. */
+export const APP_VERSION = "v2026.12.11";
+
+function PrivacyFooterLink({ onShowPrivacy }: { onShowPrivacy: () => void }) {
+  const { t } = useApp();
+  return (
+    <div className="mt-5 text-center">
+      <button type="button" onClick={onShowPrivacy}
+        className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-[var(--accent)] underline decoration-[var(--brand-gold)] decoration-2 underline-offset-4">
+        <ShieldCheck size={16} /> {t("privacyPolicy")}
+      </button>
+      <p className="text-xs font-medium text-[var(--dim)]" dir="ltr">SmartKhata {APP_VERSION}</p>
+    </div>
+  );
+}
+
+function AuthScreen({ onToken, appTheme, setAppTheme, onShowPrivacy }: { onToken: (token: string) => void; appTheme: AppTheme; setAppTheme: (t: AppTheme) => void; onShowPrivacy: () => void }) {
   const { t, lang } = useApp();
-  const [mode, setMode] = useState<"signup" | "login" | "customer">("signup");
+  const [mode, setMode] = useState<"signup" | "login" | "customer" | "forgot">("signup");
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({ name: "", email: "", phone: "", password: "", shopName: "", businessType: "shopkeeper" as BusinessType, businessDetail: "", purpose: "", city: "", country: "PK" as CountryCode });
   const setCountry = (code: CountryCode) => setForm((f) => ({ ...f, country: code, phone: composePhone(code, parsePhone(f.phone, f.country).local) }));
@@ -881,6 +1036,30 @@ function AuthScreen({ onToken, appTheme, setAppTheme }: { onToken: (token: strin
   const login = useMutation({
     mutationFn: () => api.login({ email: form.email.trim().toLowerCase(), password: form.password }),
     onSuccess: (r) => onToken(r.token), onError: authError,
+  });
+  const [forgotStep, setForgotStep] = useState<1 | 2>(1);
+  const [resetCode, setResetCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const requestReset = useMutation({
+    mutationFn: () => api.requestPasswordReset({ email: form.email.trim().toLowerCase() }),
+    onSuccess: (r) => {
+      if (!r.configured) { showError(t("emailSetupNote")); return; }
+      setError(null); setNotice(t("codeSentNote")); setForgotStep(2);
+    },
+    onError: (e) => showError(errMsg(e, t("wrong"))),
+  });
+  const resetPassword = useMutation({
+    mutationFn: () => api.resetPassword({ email: form.email.trim().toLowerCase(), code: resetCode.trim(), newPassword }),
+    onSuccess: () => {
+      setResetCode(""); setNewPassword(""); setForgotStep(1);
+      setForm((f) => ({ ...f, password: "" }));
+      setMode("login"); setError(null); setNotice(t("passwordResetDone"));
+    },
+    onError: (e) => {
+      const msg = errMsg(e, t("wrong"));
+      showError(/wrong or has expired/i.test(msg) ? t("codeWrongExpired") : msg);
+    },
   });
   const google = useMutation({
     mutationFn: (credential: string) => api.googleLogin({ credential, country: form.country, language: lang }),
@@ -934,12 +1113,48 @@ function AuthScreen({ onToken, appTheme, setAppTheme }: { onToken: (token: strin
 
       <div className="mt-5 grid grid-cols-3 gap-1 rounded-2xl bg-[var(--surface-alt)] p-1">
         {([["signup", t("signup")], ["login", t("login")], ["customer", t("customerView")]] as const).map(([m, label]) => (
-          <button key={m} type="button" onClick={() => { setMode(m); setError(null); }}
-            className={`rounded-xl px-1 py-2.5 text-sm font-semibold ${mode === m ? "bg-[var(--surface)] text-[var(--text)] shadow-sm" : "text-[var(--dim)]"}`}>{label}</button>
+          <button key={m} type="button" onClick={() => { setMode(m); setError(null); setNotice(null); }}
+            className={`rounded-xl px-1 py-2.5 text-sm font-semibold ${(mode === m || (mode === "forgot" && m === "login")) ? "bg-[var(--surface)] text-[var(--text)] shadow-sm" : "text-[var(--dim)]"}`}>{label}</button>
         ))}
       </div>
 
-      {mode === "customer" ? (
+      {notice && mode !== "forgot" && (
+        <p role="status" className="mt-5 rounded-2xl bg-[var(--green-bg)] px-4 py-3 text-sm font-semibold text-[var(--text)]">{notice}</p>
+      )}
+
+      {mode === "forgot" ? (
+        <form noValidate className="mt-5 space-y-4 rounded-[1.75rem] bg-[var(--surface)] p-5 shadow-sm ring-1 ring-[var(--border)]"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) { showError(t("emailInvalid")); return; }
+            if (forgotStep === 1) { setError(null); requestReset.mutate(); return; }
+            if (!/^\d{6}$/.test(resetCode.trim())) { showError(t("codeWrongExpired")); return; }
+            if (newPassword.length < 6) { showError(t("passwordShort")); return; }
+            setError(null); resetPassword.mutate();
+          }}>
+          <h2 className="flex items-center gap-2 font-display font-bold text-[var(--text)]"><Mail size={18} /> {t("forgotTitle")}</h2>
+          <p className="text-sm text-[var(--dim)]">{t("forgotText")}</p>
+          <Field label={t("email")}><input {...FIELDS.requestPasswordReset.email} aria-label={t("email")} className={inputCls} type="email" autoComplete="email" value={form.email} onChange={(e) => set("email")(e.target.value)} placeholder={t("email")} required /></Field>
+          {forgotStep === 2 && (
+            <>
+              <Field label={t("resetCode")}><input {...FIELDS.resetPassword.code} aria-label={t("resetCode")} className={inputCls} type="text" inputMode="numeric" autoComplete="one-time-code" dir="ltr" value={resetCode} onChange={(e) => setResetCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="123456" required /></Field>
+              <Field label={t("newPassword")}><input {...FIELDS.resetPassword.newPassword} aria-label={t("newPassword")} className={inputCls} type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder={t("newPassword")} required /></Field>
+            </>
+          )}
+          {notice && <p role="status" className="rounded-xl bg-[var(--green-bg)] px-3 py-2.5 text-sm font-medium text-[var(--text)]">{notice}</p>}
+          <div ref={errorRef} role="alert"><ErrorNote text={error} /></div>
+          <button type="submit" className={primaryBtn} disabled={requestReset.isPending || resetPassword.isPending}>
+            {requestReset.isPending || resetPassword.isPending ? t("wait") : forgotStep === 1 ? t("sendCode") : t("resetPasswordBtn")}
+          </button>
+          {forgotStep === 2 && (
+            <button type="button" disabled={requestReset.isPending} onClick={() => { setError(null); requestReset.mutate(); }}
+              className="w-full text-center text-sm font-semibold text-[var(--accent)]">{t("resendCode")}</button>
+          )}
+          <p className="text-center text-xs text-[var(--dim)]">{t("googleOnlyNote")}</p>
+          <button type="button" onClick={() => { setMode("login"); setError(null); setNotice(null); setForgotStep(1); }}
+            className="w-full text-center text-sm font-semibold text-[var(--dim)]">{t("backToLogin")}</button>
+        </form>
+      ) : mode === "customer" ? (
         <div className="mt-5 rounded-[1.75rem] bg-[var(--surface)] p-5 shadow-sm ring-1 ring-[var(--border)]">
           <h2 className="font-display mb-3 font-bold text-[var(--text)]">{t("customerView")}</h2>
           <CustomerCodeView />
@@ -971,6 +1186,10 @@ function AuthScreen({ onToken, appTheme, setAppTheme }: { onToken: (token: strin
             </>
           )}
           <Field label={t("password")}><input {...FIELDS.signup.password} aria-label={t("password")} className={inputCls} type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} value={form.password} onChange={(e) => set("password")(e.target.value)} placeholder={t("password")} required /></Field>
+          {mode === "login" && (
+            <button type="button" onClick={() => { setMode("forgot"); setError(null); setNotice(null); setForgotStep(1); }}
+              className="-mt-2 text-sm font-semibold text-[var(--accent)]">{t("forgotPassword")}</button>
+          )}
           {mode === "signup" && (
             <>
               <div className="flex items-center gap-2 pt-1 text-sm font-semibold text-[var(--text)]"><Store size={16} /> {t("businessDetails")}</div>
@@ -990,6 +1209,7 @@ function AuthScreen({ onToken, appTheme, setAppTheme }: { onToken: (token: strin
           <p className="text-center text-xs text-[var(--dim)]">{t("ownDataNote")}</p>
         </form>
       )}
+      <PrivacyFooterLink onShowPrivacy={onShowPrivacy} />
     </div>
   );
 }
@@ -1123,7 +1343,7 @@ function GlobalSearch({ token, goParty, goInvoice, nav }: {
 
 type Nav = (tab: Tab, module?: Module) => void;
 type Tab = "home" | "khata" | "invoices" | "ai" | "more" | "profile";
-type Module = "stock" | "cash" | "reports" | "staff" | "quotations" | "dues" | "payments" | "shops" | "staffAccess" | "customerView" | "voice" | "qr" | "stockFinance" | "utilityFinance" | "multiDevices" | "businessCard" | "creditCheck" | "recycleBin" | "calculator";
+type Module = "stock" | "cash" | "expenses" | "reports" | "staff" | "quotations" | "dues" | "payments" | "shops" | "staffAccess" | "customerView" | "voice" | "qr" | "stockFinance" | "utilityFinance" | "multiDevices" | "businessCard" | "creditCheck" | "recycleBin" | "calculator";
 
 function Dashboard({ token, account, goParty, nav, goInvoice, quickInvoice }: {
   token: string; account: Account; goParty: (id: number) => void; nav: Nav;
@@ -1258,6 +1478,8 @@ function Dashboard({ token, account, goParty, nav, goInvoice, quickInvoice }: {
                 { label: t("monthSale"), value: mask(d.monthSale), onClick: () => nav("invoices") },
                 { label: t("todayCashIn"), value: mask(d.todayCashIn), onClick: () => nav("more", "cash") },
                 { label: t("todayCashOut"), value: mask(d.todayCashOut), onClick: () => nav("more", "cash") },
+                { label: t("todayExpense"), value: mask(d.todayExpense), onClick: () => nav("more", "expenses") },
+                { label: t("monthExpense"), value: mask(d.monthExpense), onClick: () => nav("more", "expenses") },
                 { label: t("cashInHand"), value: mask(d.cashBalance), onClick: () => nav("more", "cash") },
                 { label: `${t("pendingInvoices")} (${d.pendingInvoiceCount})`, value: mask(d.unpaidInvoiceTotal), onClick: () => nav("invoices") },
                 { label: t("customersSuppliers"), value: `${d.customerCount} / ${d.supplierCount}`, onClick: () => nav("khata") },
@@ -1635,8 +1857,8 @@ function PartyDetail({ token, partyId, account, back, goInvoice, makeInvoice }: 
   const party = q.data?.party;
   const balance = party?.balance ?? 0;
   const code = shareCode || party?.shareCode || "";
-  // Pre-build the khata PDF and its server link as soon as the page
-  // opens, so Share is a ready wa.me anchor before it is tapped.
+  // Pre-build the khata PDF File as soon as the page opens, so the
+  // Share tap can share the file directly inside the tap gesture.
   const khataKey = party && q.data ? khataPdfCacheKey(account, party, q.data.entries, "all", lang) : "";
   useEffect(() => {
     if (!khataKey || !party || !q.data || !can("balances")) return;
@@ -1679,9 +1901,8 @@ function PartyDetail({ token, partyId, account, back, goInvoice, makeInvoice }: 
             {can("balances") && (
               <div className="mt-3">
                 <PdfActionRow
-                  shareHref={pdfShare.shareHrefFor(khataKey, party.phone, countryOf(account.country).dial)}
                   shareState={pdfShare.preparedStateFor(khataKey)}
-                  onShareClick={pdfShare.shareAnchorClick({
+                  onShareClick={pdfShare.shareTap({
                     cacheKey: khataKey,
                     makePdf: () => khataPdfBlob(account, party, q.data.entries, "all", t, money, lang),
                     filename: `smartkhata-khata-${pdfSlug(party.name)}.pdf`,
@@ -1940,12 +2161,16 @@ const taxLabelOf = (account: Account, t: AppCtx["t"]) =>
   isGulf(account.country) || account.taxNumber ? t("vat") : t("tax");
 
 /* ---------------- WhatsApp PDF sharing ----------------
-   Invoice and khata WhatsApp shares go as a proper PDF file (Logo 1,
-   shop name, items/entries, Paid/Baqaya stamp, payment details),
-   generated in the browser — no customer data is uploaded. On mobile
-   the system share sheet offers WhatsApp; where file sharing is not
-   supported (desktop) the PDF downloads and the WhatsApp chat opens
-   so the user can attach it. */
+   Invoice and khata WhatsApp shares go as a DIRECT PDF FILE (Logo 1,
+   shop name, items/entries, Paid/Baqaya stamp, payment details) —
+   never a link and never with any words. The PDF File is built and
+   cached the moment the page opens; the Share tap then calls
+   navigator.share({ files: [pdfFile] }) synchronously inside the tap
+   gesture, so Android Chrome opens the share sheet and WhatsApp
+   receives the file itself. A server-hosted PDF link is kept only as
+   a last-resort fallback for a device/browser that truly cannot
+   share files (canShare({files}) === false / no share API), and for
+   the Download button. */
 
 const pdfSlug = (name: string) =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "khata";
@@ -2057,16 +2282,29 @@ type PdfShareNoteData = { msg: string; waUrl?: string; pdfUrl?: string; filename
    sheet (WhatsApp with the PDF attached) synchronously. Keys are
    content signatures, so a changed invoice/khata never reuses a
    stale PDF. */
-const pdfCache = new Map<string, { promise: Promise<Blob>; blob: Blob | null }>();
+const pdfCache = new Map<string, { promise: Promise<Blob>; blob: Blob | null; file: File | null }>();
 
-function preparePdf(cacheKey: string, makePdf: () => Promise<Blob>): Promise<Blob> {
+function preparePdf(cacheKey: string, makePdf: () => Promise<Blob>, filename?: string): Promise<Blob> {
   const existing = pdfCache.get(cacheKey);
-  if (existing) return existing.promise;
-  const entry: { promise: Promise<Blob>; blob: Blob | null } = {
+  if (existing) {
+    // Backfill the cached File if this caller knows the filename and
+    // an earlier caller did not.
+    if (filename && existing.blob && !existing.file) existing.file = createPdfFile(existing.blob, filename);
+    return existing.promise;
+  }
+  const entry: { promise: Promise<Blob>; blob: Blob | null; file: File | null } = {
     blob: null,
+    file: null,
     promise: Promise.resolve()
       .then(makePdf)
-      .then(async (blob) => { await assertPdfBlob(blob); entry.blob = blob; return blob; })
+      .then(async (blob) => {
+        await assertPdfBlob(blob);
+        entry.blob = blob;
+        // The shareable File exists from this moment, long before
+        // the tap — the tap itself does zero async work.
+        if (filename) entry.file = createPdfFile(blob, filename);
+        return blob;
+      })
       .catch((e: unknown) => { pdfCache.delete(cacheKey); throw e; }),
   };
   pdfCache.set(cacheKey, entry);
@@ -2157,38 +2395,41 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
   const busyRef = useRef(false);
   const downloadingRef = useRef(false);
 
-  /* Build the PDF AND store its server link ahead of the tap, called
-     the moment the invoice/khata page opens. Share stays disabled
-     ("PDF tayyar ho raha hai…") until the wa.me href — customer
-     number + only the PDF link — is already sitting on the anchor,
-     so the tap itself is direct navigation with no async gap for
-     the phone webview to swallow. Failures show their reason and
-     the Share button becomes a retry. */
+  /* Build the PDF File ahead of the tap, called the moment the
+     invoice/khata page opens. Share becomes ready as soon as the
+     File itself exists — it does NOT wait for (and never depends on)
+     the server-link upload, which now runs in the background only
+     for the Download button / true no-file-share fallback. */
   const prepare = (cacheKey: string, makePdf: () => Promise<Blob>, filename?: string) => {
     if (!cacheKey || !filename) return;
     preparedKeyRef.current = cacheKey;
-    const knownUrl = pdfUrlCache.get(cacheKey)?.url ?? null;
-    if (knownUrl) {
-      setPrepared({ cacheKey, filename, state: "ready", pdfUrl: knownUrl });
+    const cached = pdfCache.get(cacheKey);
+    if (cached?.blob) {
+      if (!cached.file) cached.file = createPdfFile(cached.blob, filename);
+      setPrepared({ cacheKey, filename, state: "ready", pdfUrl: pdfUrlCache.get(cacheKey)?.url ?? null });
       setNote({ msg: t("pdfReadyShare"), kind: "success" });
+      void uploadPdfForUrl(cacheKey, cached.blob, filename).then((url) => {
+        if (url && preparedKeyRef.current === cacheKey) {
+          setPrepared((prev) => (prev && prev.cacheKey === cacheKey ? { ...prev, pdfUrl: url } : prev));
+        }
+      });
       return;
     }
     setPrepared({ cacheKey, filename, state: "preparing", pdfUrl: null });
     setNote({ msg: t("pdfPreparing"), kind: "info" });
     void (async () => {
       try {
-        const blob = await preparePdf(cacheKey, makePdf);
-        // One retry: a single dropped upload must not leave Share dead.
-        let url = await uploadPdfForUrl(cacheKey, blob, filename);
-        if (!url) url = await uploadPdfForUrl(cacheKey, blob, filename);
+        const blob = await preparePdf(cacheKey, makePdf, filename);
         if (preparedKeyRef.current !== cacheKey) return;
-        if (url) {
-          setPrepared({ cacheKey, filename, state: "ready", pdfUrl: url });
-          setNote({ msg: t("pdfReadyShare"), kind: "success" });
-        } else {
-          setPrepared({ cacheKey, filename, state: "failed", pdfUrl: null });
-          setNote({ msg: t("pdfFailed", { reason: "PDF link could not be created" }), kind: "error" });
-        }
+        setPrepared({ cacheKey, filename, state: "ready", pdfUrl: pdfUrlCache.get(cacheKey)?.url ?? null });
+        setNote({ msg: t("pdfReadyShare"), kind: "success" });
+        // Background only: a failed/slow upload must never block or
+        // break direct PDF file sharing.
+        void uploadPdfForUrl(cacheKey, blob, filename).then((url) => {
+          if (url && preparedKeyRef.current === cacheKey) {
+            setPrepared((prev) => (prev && prev.cacheKey === cacheKey ? { ...prev, pdfUrl: url } : prev));
+          }
+        });
       } catch (e) {
         if (preparedKeyRef.current !== cacheKey) return;
         setPrepared({ cacheKey, filename, state: "failed", pdfUrl: null });
@@ -2197,56 +2438,51 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
     })();
   };
 
-  /* The ready wa.me href for this document: the customer's chat (or
-     choose-a-contact when no number is saved) with ONLY the PDF link
-     as the message — no words. Null until prepare() has finished. */
-  const shareHrefFor = (cacheKey: string, phone: string, dial: string): string | null =>
-    prepared && prepared.cacheKey === cacheKey && prepared.state === "ready" && prepared.pdfUrl
-      ? waLink(phone, prepared.pdfUrl, dial)
-      : null;
   const downloadHrefFor = (cacheKey: string): string | null =>
     prepared && prepared.cacheKey === cacheKey && prepared.state === "ready" ? prepared.pdfUrl : null;
   const preparedStateFor = (cacheKey: string): PreparedPdf["state"] =>
     prepared && prepared.cacheKey === cacheKey ? prepared.state : "preparing";
 
-  /* Tap handler for the ready Share anchor. With a customer number
-     it does NOT preventDefault: the anchor navigates straight to
-     WhatsApp inside the tap gesture. Only when no number is saved
-     does it try the system share sheet with the PDF file itself
-     (synchronously, inside the tap); if file sharing is unavailable
-     or refused, the anchor's wa.me choose-a-contact link is used. */
-  const shareAnchorClick = (args: PdfShareArgs) => (e: { preventDefault: () => void }) => {
-    const pdfUrl = pdfUrlCache.get(args.cacheKey)?.url ?? prepared?.pdfUrl ?? undefined;
-    if (!waDigits(args.phone, args.dial)) {
-      const blob = pdfCache.get(args.cacheKey)?.blob ?? null;
-      if (blob && !pdfFileShareUnsupportedReason(blob, args.filename)) {
-        e.preventDefault();
-        setNote({ msg: t("pdfShared"), kind: "success" });
-        void sharePdfFile(blob, args.filename).then((result) => {
-          if (result.status === "shared" || result.status === "cancelled") return;
-          setNote({
-            msg: t("pdfNoNumberShare"), kind: "info",
-            waUrl: pdfUrl ? waLink(args.phone, pdfUrl, args.dial) : undefined,
-            pdfUrl, filename: args.filename,
-          });
-        }).catch(() => {
-          setNote({
-            msg: t("pdfNoNumberShare"), kind: "info",
-            waUrl: pdfUrl ? waLink(args.phone, pdfUrl, args.dial) : undefined,
-            pdfUrl, filename: args.filename,
-          });
-        });
+  /* Share tap: DIRECT PDF FILE, always. Synchronously inside the
+     tap gesture this calls navigator.share({ files: [cachedFile] })
+     — no text, no title, no URL, no wa.me link — whether or not a
+     customer number is saved (the share sheet lets the user pick
+     WhatsApp and the contact). The old flow navigated to a wa.me
+     anchor carrying a PDF LINK whenever a number existed, which is
+     exactly what sent a link instead of the file. Only when this
+     device/browser truly cannot share files at all do we fall back
+     to opening WhatsApp with the server PDF link. */
+  const shareTap = (args: PdfShareArgs) => () => {
+    const entry = pdfCache.get(args.cacheKey);
+    const blob = entry?.blob ?? null;
+    if (!blob) {
+      // Not built yet (button is normally disabled until ready):
+      // build it now and ask for one more tap once ready — never
+      // share a link just because generation had not finished.
+      setNote({ msg: t("pdfPreparing"), kind: "info" });
+      prepare(args.cacheKey, args.makePdf, args.filename);
+      return;
+    }
+    if (entry && !entry.file) entry.file = createPdfFile(blob, args.filename);
+    const file = entry?.file ?? blob;
+    const unsupported = pdfFileShareUnsupportedReason(file, args.filename);
+    if (unsupported) {
+      shareFallback(args, blob, unsupported);
+      return;
+    }
+    setNote({ msg: t("pdfShared"), kind: "success" });
+    void sharePdfFile(file, args.filename).then((result) => {
+      if (result.status === "shared" || result.status === "cancelled") return;
+      if (result.status === "blocked") {
+        // Gesture was refused this once; the File stays cached, so
+        // a fresh tap shares it directly. Do not downgrade to a link.
+        setNote({ msg: t("pdfReadyShare"), kind: "info" });
         return;
       }
-      setNote({ msg: t("pdfNoNumberShare"), kind: "info", pdfUrl, filename: args.filename });
-      return; // anchor navigates to wa.me choose-a-contact
-    }
-    setNote({
-      msg: t("pdfOpeningWhatsApp"), kind: "success",
-      waUrl: pdfUrl ? waLink(args.phone, pdfUrl, args.dial) : undefined,
-      pdfUrl, filename: args.filename,
+      shareFallback(args, blob, result.reason);
+    }).catch(() => {
+      setNote({ msg: t("pdfReadyShare"), kind: "info" });
     });
-    // No preventDefault — direct anchor navigation opens WhatsApp.
   };
 
   const markDownloadTapped = (cacheKey: string, filename: string) => {
@@ -2261,7 +2497,7 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
      Open PDF link (and Open WhatsApp) in case the webview blocks the
      automatic open. The server PDF URL is a signed blob link that
      opens without any login. */
-  const openWhatsAppWithPdf = (args: PdfShareArgs, serverUrl: string) => {
+  function openWhatsAppWithPdf(args: PdfShareArgs, serverUrl: string) {
     const waUrl = waLink(args.phone, serverUrl, args.dial);
     try {
       const opened = window.open(waUrl, "_blank", "noopener,noreferrer");
@@ -2276,9 +2512,9 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
       }
     } catch { /* note links below still work */ }
     return waUrl;
-  };
+  }
 
-  const shareFallback = (args: PdfShareArgs, blob: Blob, _reason: string) => {
+  function shareFallback(args: PdfShareArgs, blob: Blob, _reason: string) {
     const knownUrl = pdfUrlCache.get(args.cacheKey)?.url ?? null;
     if (knownUrl) {
       const waUrl = openWhatsAppWithPdf(args, knownUrl);
@@ -2308,49 +2544,58 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
           : n));
       }
     });
-  };
+  }
 
   const share = (args: PdfShareArgs) => {
     if (busyRef.current) return;
     setNote(null);
     const finish = () => { busyRef.current = false; setBusy(false); };
-    const readyBlob = pdfCache.get(args.cacheKey)?.blob ?? null;
+    const entry = pdfCache.get(args.cacheKey);
+    const readyBlob = entry?.blob ?? null;
     busyRef.current = true;
     setBusy(true);
     if (readyBlob) {
-      // PDF already built (pre-generated when the page opened).
-      // (1) If this phone can share files, open the share sheet right
-      // now, inside the tap — PDF file only, no words.
-      // (2) If file sharing is missing/blocked here, fall back in the
-      // same tap: open the customer's WhatsApp with only the server
-      // PDF link. Checking synchronously keeps the user gesture, so
-      // the webview does not block opening WhatsApp.
-      const unsupported = pdfFileShareUnsupportedReason(readyBlob, args.filename);
+      // PDF File already cached: share it synchronously inside this
+      // tap — files only, no text/title/url. Link fallback only if
+      // this device truly cannot share files.
+      if (entry && !entry.file) entry.file = createPdfFile(readyBlob, args.filename);
+      const file = entry?.file ?? readyBlob;
+      const unsupported = pdfFileShareUnsupportedReason(file, args.filename);
       if (unsupported) {
         shareFallback(args, readyBlob, unsupported);
         finish();
         return;
       }
-      void sharePdfFile(readyBlob, args.filename)
+      void sharePdfFile(file, args.filename)
         .then((result) => {
           if (result.status === "shared") { setNote({ msg: t("pdfShared"), kind: "success" }); return; }
           if (result.status === "cancelled") return;
+          if (result.status === "blocked") { setNote({ msg: t("pdfReadyShare"), kind: "info" }); return; }
           shareFallback(args, readyBlob, result.reason);
         })
-        .catch((e: unknown) => shareFallback(args, readyBlob, errReason(e)))
+        .catch(() => setNote({ msg: t("pdfReadyShare"), kind: "info" }))
         .finally(finish);
       return;
     }
-    // PDF not ready yet (tapped very fast, or first tap on a dues
-    // reminder): build it now, try the file share, and if that is
-    // blocked/missing open WhatsApp with only the server PDF link.
+    // PDF not ready yet (first tap on a dues reminder): build and
+    // cache the File now, then try the direct file share. If the
+    // browser refuses because generation ate the tap gesture, the
+    // File stays cached and the next tap shares it directly — we do
+    // not downgrade to a link for that. Link only if file sharing
+    // is truly unsupported on this device.
     void (async () => {
       try {
-        const blob = await preparePdf(args.cacheKey, args.makePdf);
+        const blob = await preparePdf(args.cacheKey, args.makePdf, args.filename);
         void uploadPdfForUrl(args.cacheKey, blob, args.filename);
-        const result = await sharePdfFile(blob, args.filename);
+        const file = pdfCache.get(args.cacheKey)?.file ?? blob;
+        if (pdfFileShareUnsupportedReason(file, args.filename)) {
+          shareFallback(args, blob, "unsupported");
+          return;
+        }
+        const result = await sharePdfFile(file, args.filename);
         if (result.status === "shared") { setNote({ msg: t("pdfShared"), kind: "success" }); return; }
         if (result.status === "cancelled") return;
+        if (result.status === "blocked") { setNote({ msg: t("pdfReadyShare"), kind: "info" }); return; }
         shareFallback(args, blob, result.reason);
       } catch (e) {
         setNote({ msg: t("pdfFailed", { reason: errReason(e) }), kind: "error" });
@@ -2392,14 +2637,14 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
     if (readyBlob) { doDownload(readyBlob); return; }
     downloadingRef.current = true;
     setDownloading(true);
-    void preparePdf(args.cacheKey, args.makePdf)
+    void preparePdf(args.cacheKey, args.makePdf, args.filename)
       .then((blob) => doDownload(blob))
       .catch((e: unknown) => setNote({ msg: t("pdfFailed", { reason: errReason(e) }), kind: "error" }))
       .finally(() => { downloadingRef.current = false; setDownloading(false); });
   };
   return {
     busy, downloading, note, prepare, share, download,
-    shareHrefFor, downloadHrefFor, preparedStateFor, shareAnchorClick, markDownloadTapped,
+    downloadHrefFor, preparedStateFor, shareTap, markDownloadTapped,
   };
 }
 
@@ -2435,16 +2680,13 @@ function PdfShareNote({ note }: { note: PdfShareNoteData }) {
 /* Side-by-side PDF actions: LEFT Share on WhatsApp (green), RIGHT
    Download PDF — equal width, easy to tap on mobile. dir="ltr"
    keeps WhatsApp on the left even in RTL languages.
-   Once prepare() finishes, Share is a REAL anchor whose href is
-   already wa.me/<customer>?text=<PDF link only>, so the tap is
-   direct navigation — no async work, no window.open, nothing for
-   the phone webview to block. Until then it is disabled showing
-   "PDF tayyar ho raha hai…"; after a failure it retries prepare.
-   Download likewise becomes a real anchor to the stored PDF. */
-function PdfActionRow({ shareHref, shareState, onShareClick, onShareRetry, downloadHref, downloadFilename, onDownloadClick, onDownload, downloadBusy }: {
-  shareHref: string | null;
+   Share is ALWAYS a button (never a wa.me anchor): its tap shares
+   the pre-built PDF File directly via navigator.share({files}) —
+   no link, no words. It stays disabled ("Preparing PDF…") until
+   the File is cached, and becomes a retry after a failure. */
+function PdfActionRow({ shareState, onShareClick, onShareRetry, downloadHref, downloadFilename, onDownloadClick, onDownload, downloadBusy }: {
   shareState: "preparing" | "ready" | "failed";
-  onShareClick: (e: { preventDefault: () => void }) => void;
+  onShareClick: () => void;
   onShareRetry: () => void;
   downloadHref: string | null;
   downloadFilename: string;
@@ -2457,16 +2699,10 @@ function PdfActionRow({ shareHref, shareState, onShareClick, onShareRetry, downl
   const downloadCls = "flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-[var(--surface-alt)] px-2 py-3 text-center font-semibold leading-tight text-[var(--accent)] ring-1 ring-[var(--border)] disabled:opacity-50";
   return (
     <div dir="ltr" className="grid grid-cols-2 gap-3">
-      {shareHref ? (
-        <a href={shareHref} target="_blank" rel="noreferrer" onClick={onShareClick} aria-label={t("shareWhatsApp")} className={shareCls}>
-          <MessageCircle size={18} className="shrink-0" /> {t("shareWhatsApp")}
-        </a>
-      ) : (
-        <button type="button" disabled={shareState === "preparing"} aria-disabled={shareState === "preparing"}
-          onClick={shareState === "failed" ? onShareRetry : undefined} aria-label={t("shareWhatsApp")} className={shareCls}>
-          <MessageCircle size={18} className="shrink-0" /> {shareState === "preparing" ? t("pdfPreparing") : t("shareWhatsApp")}
-        </button>
-      )}
+      <button type="button" disabled={shareState === "preparing"} aria-disabled={shareState === "preparing"}
+        onClick={shareState === "failed" ? onShareRetry : onShareClick} aria-label={t("shareWhatsApp")} className={shareCls}>
+        <MessageCircle size={18} className="shrink-0" /> {shareState === "preparing" ? t("pdfPreparing") : t("shareWhatsApp")}
+      </button>
       {downloadHref ? (
         <a href={downloadHref} download={downloadFilename} target="_blank" rel="noopener noreferrer" onClick={onDownloadClick} aria-label={t("downloadPdf")} className={downloadCls}>
           <Download size={18} className="shrink-0" /> {t("downloadPdf")}
@@ -2513,8 +2749,8 @@ function PrintSheet({ title, pdfTitle, pdfLines, pdfFilename, extraControls, mak
 }) {
   const { t } = useApp();
   const pdfShare = usePdfShare({ expectPrepare: true });
-  // Pre-build the PDF + server link while the preview is open so
-  // Share is a ready wa.me anchor before it is tapped.
+  // Pre-build the PDF File while the preview is open so the Share
+  // tap can share the file directly inside the tap gesture.
   useEffect(() => {
     if (!makePdf || !wa || !pdfCacheKey) return;
     pdfShare.prepare(pdfCacheKey, makePdf, pdfFilename);
@@ -2572,9 +2808,8 @@ function PrintSheet({ title, pdfTitle, pdfLines, pdfFilename, extraControls, mak
           {wa && makePdf && pdfCacheKey ? (
             <>
               <PdfActionRow
-                shareHref={pdfShare.shareHrefFor(pdfCacheKey, wa.phone, wa.dial)}
                 shareState={pdfShare.preparedStateFor(pdfCacheKey)}
-                onShareClick={pdfShare.shareAnchorClick({ cacheKey: pdfCacheKey, makePdf, filename: pdfFilename, phone: wa.phone, dial: wa.dial })}
+                onShareClick={pdfShare.shareTap({ cacheKey: pdfCacheKey, makePdf, filename: pdfFilename, phone: wa.phone, dial: wa.dial })}
                 onShareRetry={() => pdfShare.prepare(pdfCacheKey, makePdf, pdfFilename)}
                 downloadHref={pdfShare.downloadHrefFor(pdfCacheKey)}
                 downloadFilename={pdfFilename}
@@ -2915,9 +3150,8 @@ function InvoiceView({ token, invoice, account, back }: { token: string; invoice
     ...paymentLines(account, t),
   ].filter(Boolean).join("\n");
   const pdfShare = usePdfShare({ expectPrepare: true });
-  // Pre-build the invoice PDF and its server link the moment the
-  // invoice opens, so Share is a ready wa.me anchor (customer number
-  // + only the PDF link) before it is tapped — no async gap.
+  // Pre-build the invoice PDF File the moment the invoice opens, so
+  // the Share tap shares the file directly — no link, no async gap.
   const invoiceKey = invoicePdfCacheKey(invoice, account, lang);
   useEffect(() => {
     pdfShare.prepare(invoiceKey, () => invoicePdfBlob(invoice, account, t, money, lang), `smartkhata-invoice-${invoice.number}.pdf`);
@@ -2993,9 +3227,8 @@ function InvoiceView({ token, invoice, account, back }: { token: string; invoice
       </article>
       <ErrorNote text={error} />
       <PdfActionRow
-        shareHref={pdfShare.shareHrefFor(invoiceKey, invoice.customerPhone, countryOf(account.country).dial)}
         shareState={pdfShare.preparedStateFor(invoiceKey)}
-        onShareClick={pdfShare.shareAnchorClick({
+        onShareClick={pdfShare.shareTap({
           cacheKey: invoiceKey,
           makePdf: () => invoicePdfBlob(invoice, account, t, money, lang),
           filename: `smartkhata-invoice-${invoice.number}.pdf`,
@@ -3738,7 +3971,7 @@ function StockBook({ token }: { token: string }) {
   );
 }
 
-function CashBook({ token }: { token: string }) {
+function CashBook({ token, onExpenses }: { token: string; onExpenses?: () => void }) {
   const { t, money, sym, lang, shopId, showUndo } = useApp();
   const qc = useQueryClient();
   const [dir, setDir] = useState<"in" | "out" | null>(null);
@@ -3772,13 +4005,18 @@ function CashBook({ token }: { token: string }) {
         <button type="button" onClick={() => setDir("in")} className="flex items-center justify-center gap-1 rounded-xl bg-[var(--green-bg)] px-3 py-3 font-semibold text-[var(--accent)] ring-1 ring-[var(--accent)]"><ArrowDownLeft size={18} /> {t("cashIn")}</button>
         <button type="button" onClick={() => setDir("out")} className="flex items-center justify-center gap-1 rounded-xl bg-[var(--red-bg)] px-3 py-3 font-semibold text-[var(--red)] ring-1 ring-[var(--red)]"><ArrowUpRight size={18} /> {t("cashOut")}</button>
       </div>
+      {onExpenses && (
+        <button type="button" onClick={onExpenses} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--amber-bg)] px-3 py-3 font-semibold text-[var(--amber)] ring-1 ring-[var(--amber)]">
+          <Wallet size={18} /> {t("dailyExpense")}
+        </button>
+      )}
       <ErrorNote text={error} />
       {q.isPending && <p className="text-[var(--dim)]">{t("loading")}</p>}
       <div className="overflow-hidden rounded-2xl bg-[var(--surface)] ring-1 ring-[var(--border)]">
         {(q.data?.entries ?? []).map((e) => (
           <div key={e.id} className="flex items-center gap-3 border-b border-[var(--border)] px-4 py-3 last:border-0">
             <span className={`flex h-9 w-9 items-center justify-center rounded-full ${e.direction === "in" ? "bg-[var(--green-bg)] text-[var(--accent)]" : "bg-[var(--red-bg)] text-[var(--red)]"}`}>{e.direction === "in" ? <ArrowDownLeft size={16} /> : <ArrowUpRight size={16} />}</span>
-            <span className="min-w-0 flex-1"><span className="block truncate font-medium text-[var(--text)]">{e.detail || t(e.direction === "in" ? "cashIn" : "cashOut")}</span><span className="block text-xs text-[var(--dim)]">{fmtDate(e.date, lang)}</span></span>
+            <span className="min-w-0 flex-1"><span className="block truncate font-medium text-[var(--text)]">{e.expenseTitle || e.detail || t(e.direction === "in" ? "cashIn" : "cashOut")}</span><span className="block text-xs text-[var(--dim)]">{e.expenseCategory ? `${t("dailyExpense")} • ${e.expenseCategory} • ` : ""}{fmtDate(e.date, lang)}{e.expenseTitle && e.detail ? ` • ${e.detail}` : ""}</span></span>
             <span className={`font-bold tabular-nums ${e.direction === "in" ? "text-[var(--accent)]" : "text-[var(--red)]"}`}>{e.direction === "in" ? "+" : "−"} {money(e.amount)}</span>
             <button type="button" aria-label={t("deleteBtn")} onClick={() => del.mutate(e.id)} className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--dim)]"><Trash2 size={16} /></button>
           </div>
@@ -3797,6 +4035,126 @@ function CashBook({ token }: { token: string }) {
             <Field label={t("date")}><input {...FIELDS.addCashEntry.date} aria-label={t("date")} className={inputCls} type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></Field>
             <ErrorNote text={error} />
             <button type="submit" className={primaryBtn} disabled={add.isPending}>{add.isPending ? t("saving") : t("saveEntry")}</button>
+          </form>
+        </Sheet>
+      )}
+    </div>
+  );
+}
+
+/* Daily Expense: date-wise kharcha. An expense is a categorized
+   Cash Out row in the Cash Book ledger (same entry, counted once),
+   so cash-in-hand, dashboard and reports all agree. */
+function DailyExpenses({ token }: { token: string }) {
+  const { t, money, sym, lang, shopId } = useApp();
+  const qc = useQueryClient();
+  const [month, setMonth] = useState(todayStr().slice(0, 7));
+  const [filterDate, setFilterDate] = useState(todayStr());
+  const [view, setView] = useState<"date" | "month">("date");
+  const [editing, setEditing] = useState<null | { id: number | null; amount: string; category: string; title: string; note: string; date: string }>(null);
+  const [error, setError] = useState<string | null>(null);
+  const q = useQuery({ queryKey: ["expenses", token, shopId, month], queryFn: () => api.listExpenses({ token, shopId, month }) });
+  const entries = q.data?.entries ?? [];
+  const dayEntries = entries.filter((e) => e.date === filterDate);
+  const dayTotal = dayEntries.reduce((s, e) => s + e.amount, 0);
+  const categories = [...new Set(["Rent", "Electricity Bill", "Petrol", "Transport", "Food", "Salary", "Mobile Recharge", "Other", ...entries.map((e) => e.category)])];
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!editing) return { id: 0 };
+      const payload = { amount: Number(editing.amount), category: editing.category.trim(), title: editing.title.trim(), note: editing.note.trim(), date: editing.date };
+      return editing.id ? await api.updateExpense({ token, id: editing.id, ...payload }) : await api.addExpense({ token, shopId, ...payload });
+    },
+    onSuccess: () => { void qc.invalidateQueries(); setEditing(null); setError(null); },
+    onError: (e) => setError(errMsg(e, t("wrong"))),
+  });
+  const del = useMutation({ mutationFn: (id: number) => api.deleteExpense({ token, id }), onSuccess: () => void qc.invalidateQueries(), onError: (e) => setError(errMsg(e, t("wrong"))) });
+  const expenseRow = (e: (typeof entries)[number]) => (
+    <div key={e.id} className="flex items-center gap-3 border-b border-[var(--border)] px-4 py-3 last:border-0">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--amber-bg)] text-[var(--amber)]"><Wallet size={16} /></span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-medium text-[var(--text)]">{e.title}</span>
+        <span className="block truncate text-xs text-[var(--dim)]">{e.category}{e.note ? ` • ${e.note}` : ""}</span>
+      </span>
+      <span className="shrink-0 font-bold tabular-nums text-[var(--red)]">− {money(e.amount)}</span>
+      <button type="button" aria-label={`${t("editExpense")} ${e.title}`} onClick={() => setEditing({ id: e.id, amount: String(e.amount), category: e.category, title: e.title, note: e.note, date: e.date })} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--accent)]"><Pencil size={16} /></button>
+      <button type="button" aria-label={`${t("deleteBtn")} ${e.title}`} onClick={() => del.mutate(e.id)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--dim)]"><Trash2 size={16} /></button>
+    </div>
+  );
+  return (
+    <div className="space-y-4">
+      <ModuleHeader title={t("dailyExpense")} onAdd={() => { setError(null); setEditing({ id: null, amount: "", category: "", title: "", note: "", date: filterDate }); }} />
+      <p className="text-sm text-[var(--dim)]">{t("expenseCashNote")}</p>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-3xl bg-[var(--amber-bg)] p-4 ring-1 ring-[var(--amber)]">
+          <p className="text-xs font-medium text-[var(--amber)]">{t("dayExpenseTotal")}</p>
+          <p className="text-xs text-[var(--amber)]">{fmtDate(filterDate, lang)}</p>
+          <p className="font-display mt-0.5 text-2xl font-extrabold tabular-nums text-[var(--text)]">{money(dayTotal)}</p>
+        </div>
+        <div className={cardCls}>
+          <p className="text-xs font-medium text-[var(--dim)]">{t("monthExpense")}</p>
+          <p className="text-xs text-[var(--dim)]">{month}</p>
+          <p className="font-display mt-0.5 text-2xl font-extrabold tabular-nums text-[var(--text)]">{money(q.data?.monthTotal ?? 0)}</p>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label={t("date")}>
+          <input aria-label={t("date")} className={inputCls} type="date" value={filterDate}
+            onChange={(e) => { const v = e.target.value; if (!v) return; setFilterDate(v); setMonth(v.slice(0, 7)); setView("date"); }} />
+        </Field>
+        <Field label={t("expenseMonth")}>
+          <input aria-label={t("expenseMonth")} className={inputCls} type="month" value={month}
+            onChange={(e) => { const v = e.target.value; if (!v) return; setMonth(v); setFilterDate(v === todayStr().slice(0, 7) ? todayStr() : `${v}-01`); setView("month"); }} />
+        </Field>
+      </div>
+      <div className="grid grid-cols-2 gap-1 rounded-2xl bg-[var(--surface-alt)] p-1">
+        {([["date", t("date")], ["month", t("expenseMonth")]] as const).map(([v, label]) => (
+          <button key={v} type="button" onClick={() => setView(v)}
+            className={`rounded-xl px-2 py-2.5 text-sm font-semibold ${view === v ? "bg-[var(--surface)] text-[var(--text)] shadow-sm" : "text-[var(--dim)]"}`}>{label}</button>
+        ))}
+      </div>
+      <ErrorNote text={error} />
+      {q.isPending && <p className="text-[var(--dim)]">{t("loading")}</p>}
+      {q.error && <ErrorNote text={errMsg(q.error, t("wrong"))} />}
+      {view === "date" ? (
+        <div className="overflow-hidden rounded-2xl bg-[var(--surface)] ring-1 ring-[var(--border)]">
+          {dayEntries.map(expenseRow)}
+          {q.data && dayEntries.length === 0 && <p className="p-4 text-center text-sm text-[var(--dim)]">{t("noExpense")}</p>}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {(q.data?.dailyTotals ?? []).map((day) => (
+            <section key={day.date} aria-label={fmtDate(day.date, lang)} className="overflow-hidden rounded-2xl bg-[var(--surface)] ring-1 ring-[var(--border)]">
+              <button type="button" onClick={() => { setFilterDate(day.date); setView("date"); }}
+                className="flex w-full items-center justify-between gap-3 bg-[var(--surface-alt)] px-4 py-2.5 text-start">
+                <span className="font-display font-bold text-[var(--text)]">{fmtDate(day.date, lang)}</span>
+                <span className="font-display font-extrabold tabular-nums text-[var(--red)]">{money(day.total)}</span>
+              </button>
+              {entries.filter((e) => e.date === day.date).map(expenseRow)}
+            </section>
+          ))}
+          {q.data && entries.length === 0 && <p className={`${cardCls} text-center text-sm text-[var(--dim)]`}>{t("noEntries")}</p>}
+        </div>
+      )}
+      {editing && (
+        <Sheet title={editing.id ? t("editExpense") : t("addExpense")} onClose={() => setEditing(null)}>
+          <form className="space-y-4" onSubmit={(e) => {
+            e.preventDefault();
+            if (!(Number(editing.amount) > 0)) { setError(t("amountRequired")); return; }
+            if (!editing.category.trim() || !editing.title.trim()) { setError(t("nameRequired")); return; }
+            if (!editing.date) { setError(t("date")); return; }
+            setError(null);
+            save.mutate();
+          }}>
+            <Field label={`${t("amount")} (${sym})`}><div className="flex gap-2"><input {...FIELDS.addExpense.amount} aria-label={`${t("amount")} (${sym})`} className={inputCls} type="number" inputMode="decimal" value={editing.amount} onChange={(e) => setEditing({ ...editing, amount: e.target.value })} required autoFocus placeholder={`${t("amount")} (${sym})`} /><CalcButton onUse={(v) => setEditing((cur) => (cur ? { ...cur, amount: v } : cur))} /></div></Field>
+            <Field label={t("expenseCategory")}>
+              <input {...FIELDS.addExpense.category} aria-label={t("expenseCategory")} className={inputCls} value={editing.category} onChange={(e) => setEditing({ ...editing, category: e.target.value })} required placeholder={t("expenseCategory")} list="expense-categories" />
+              <datalist id="expense-categories">{categories.map((c) => <option key={c} value={c} />)}</datalist>
+            </Field>
+            <Field label={t("expenseTitle")}><input {...FIELDS.addExpense.title} aria-label={t("expenseTitle")} className={inputCls} value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} required placeholder={t("expenseTitle")} /></Field>
+            <Field label={t("expenseNote")}><input {...FIELDS.addExpense.note} aria-label={t("expenseNote")} className={inputCls} value={editing.note} onChange={(e) => setEditing({ ...editing, note: e.target.value })} placeholder={t("expenseNote")} /></Field>
+            <Field label={t("date")}><input {...FIELDS.addExpense.date} aria-label={t("date")} className={inputCls} type="date" value={editing.date} onChange={(e) => setEditing({ ...editing, date: e.target.value })} required /></Field>
+            <ErrorNote text={error} />
+            <button type="submit" className={primaryBtn} disabled={save.isPending}>{save.isPending ? t("saving") : editing.id ? t("save") : t("addExpense")}</button>
           </form>
         </Sheet>
       )}
@@ -3853,7 +4211,8 @@ function Reports({ token, account }: { token: string; account: Account }) {
   const rows: [string, number][] = d ? [
     [t("todaySale"), d.todaySale], [t("monthSale"), d.monthSale], [t("paid"), d.monthReceived],
     [t("invoiceDue"), d.monthDue], [t("profit"), d.monthProfit], [t("cashIn"), d.cashIn],
-    [t("cashOut"), d.cashOut], [t("cashInHand"), d.cashBalance], [t("toReceive"), d.lena], [t("toPay"), d.dena],
+    [t("cashOut"), d.cashOut], [t("todayExpense"), d.todayExpense], [t("monthExpense"), d.monthExpense],
+    [t("cashInHand"), d.cashBalance], [t("toReceive"), d.lena], [t("toPay"), d.dena],
   ] : [];
   return (
     <div className="space-y-4">
@@ -3870,15 +4229,21 @@ function Reports({ token, account }: { token: string; account: Account }) {
               </div>
             ))}
           </div>
+          <p className="text-sm text-[var(--dim)]">{t("expenseCashNote")}</p>
           <div className={cardCls}>
-            <h2 className="font-display mb-2 font-bold text-[var(--text)]">{t("monthSale")} • {d.invoiceCount} {t("invoice")}</h2>
+            <h2 className="font-display mb-2 font-bold text-[var(--text)]">{t("monthSale")} • {d.invoiceCount} {t("invoice")} • {t("dailyExpense")}</h2>
             {d.daily.length === 0 && <p className="text-sm text-[var(--dim)]">{t("noInvoiceYet")}</p>}
             {d.daily.map((x) => {
-              const max = Math.max(...d.daily.map((y) => y.sale), 1);
+              const max = Math.max(...d.daily.map((y) => Math.max(y.sale, y.expense)), 1);
               return (
                 <div key={x.date} className="mb-2">
-                  <div className="flex justify-between text-sm"><span className="text-[var(--dim)]">{fmtDate(x.date, lang)}</span><span className="font-semibold tabular-nums text-[var(--text)]">{money(x.sale)}</span></div>
+                  <div className="flex flex-wrap justify-between gap-x-3 text-sm">
+                    <span className="text-[var(--dim)]">{fmtDate(x.date, lang)}</span>
+                    <span className="font-semibold tabular-nums text-[var(--text)]">{t("sales")} {money(x.sale)}</span>
+                    <span className="font-semibold tabular-nums text-[var(--red)]">{t("dailyExpense")} {money(x.expense)}</span>
+                  </div>
                   <div className="mt-1 h-2 rounded-full bg-[var(--surface-alt)]"><div className="h-2 rounded-full bg-[var(--accent)]" style={{ width: `${Math.max(4, (x.sale / max) * 100)}%` }} /></div>
+                  <div className="mt-1 h-2 rounded-full bg-[var(--surface-alt)]"><div className="h-2 rounded-full bg-[var(--red)]" style={{ width: `${Math.max(4, (x.expense / max) * 100)}%` }} /></div>
                 </div>
               );
             })}
@@ -3886,7 +4251,7 @@ function Reports({ token, account }: { token: string; account: Account }) {
           <button type="button" className={primaryBtn} onClick={() => downloadReportPdf(`${account.shopName} - SmartKhata Report ${todayStr()}`, [
             ...rows.map(([label, value]) => `${label}: ${money(value)}`),
             `Invoices this month: ${d.invoiceCount}`,
-            ...d.daily.map((x) => `${x.date}: ${money(x.sale)}`),
+            ...d.daily.map((x) => `${x.date}: Sale ${money(x.sale)} - Expense ${money(x.expense)}`),
           ])}><FileText size={18} /> {t("downloadPdf")}</button>
         </>
       )}
@@ -4773,7 +5138,7 @@ function More({ token, account, nav, module, setModule, goParty, staff, setStaff
   const { t, can } = useApp();
   const [calcOpen, setCalcOpen] = useState(false);
   if (module) {
-    const permKey: Partial<Record<Module, string>> = { stock: "stock", cash: "cash", reports: "reports" };
+    const permKey: Partial<Record<Module, string>> = { stock: "stock", cash: "cash", expenses: "cash", reports: "reports", customerView: "balances" };
     const permBlocked = permKey[module] ? !can(permKey[module]!) : false;
     return (
       <div className="space-y-4">
@@ -4781,7 +5146,8 @@ function More({ token, account, nav, module, setModule, goParty, staff, setStaff
         {permBlocked ? <PermNote /> : (
           <>
             {module === "stock" && <StockBook token={token} />}
-            {module === "cash" && <CashBook token={token} />}
+            {module === "cash" && <CashBook token={token} onExpenses={() => setModule("expenses")} />}
+            {module === "expenses" && <DailyExpenses token={token} />}
             {module === "reports" && <Reports token={token} account={account} />}
             {module === "staff" && <StaffBook token={token} />}
             {module === "quotations" && <Quotations token={token} account={account} goInvoices={() => nav("invoices")} />}
@@ -4792,7 +5158,7 @@ function More({ token, account, nav, module, setModule, goParty, staff, setStaff
             {module === "customerView" && (
               <div className="space-y-4">
                 <ModuleHeader title={t("customerView")} />
-                <div className={cardCls}><CustomerCodeView /></div>
+                <div className={cardCls}><CustomerBalanceSearch token={token} /></div>
               </div>
             )}
             {module === "voice" && <VoiceEntry token={token} nav={nav} />}
@@ -4813,6 +5179,7 @@ function More({ token, account, nav, module, setModule, goParty, staff, setStaff
     { key: "invoices", icon: <ReceiptText size={24} />, label: t("invoices"), onClick: () => nav("invoices") },
     { key: "stock", icon: <Package size={24} />, label: t("stock"), onClick: () => setModule("stock") },
     { key: "cash", icon: <Wallet size={24} />, label: t("cash"), onClick: () => setModule("cash") },
+    { key: "expenses", icon: <Wallet size={24} />, label: t("dailyExpense"), onClick: () => setModule("expenses") },
     { key: "reports", icon: <BarChart3 size={24} />, label: t("reports"), onClick: () => setModule("reports") },
     { key: "staff", icon: <Users size={24} />, label: t("staff"), onClick: () => setModule("staff") },
     { key: "quotations", icon: <FileText size={24} />, label: t("quotations"), onClick: () => setModule("quotations") },
@@ -4885,9 +5252,9 @@ function More({ token, account, nav, module, setModule, goParty, staff, setStaff
 }
 
 
-function Profile({ token, account, onLogout, appTheme, setAppTheme, onShowGuide, onLockNow, onPinSet, nav }: {
+function Profile({ token, account, onLogout, appTheme, setAppTheme, onShowGuide, onLockNow, onPinSet, nav, onShowPrivacy }: {
   token: string; account: Account; onLogout: () => void; appTheme: AppTheme; setAppTheme: (t: AppTheme) => void;
-  onShowGuide: () => void; onLockNow: () => void; onPinSet: () => void; nav: Nav;
+  onShowGuide: () => void; onLockNow: () => void; onPinSet: () => void; nav: Nav; onShowPrivacy: () => void;
 }) {
   const { t, lang } = useApp();
   const qc = useQueryClient();
@@ -4946,6 +5313,32 @@ function Profile({ token, account, onLogout, appTheme, setAppTheme, onShowGuide,
     mutationFn: () => api.setOwnerGoogleClientId({ token, clientId: "" }),
     onSuccess: () => { void qc.invalidateQueries(); setGoogleError(null); },
     onError: (e) => setGoogleError(errMsg(e, t("wrong"))),
+  });
+  // Owner only: Brevo/Resend email for welcome + forgot-password codes.
+  const emailConfigQ = useQuery({ queryKey: ["emailConfig"], queryFn: () => api.getEmailConfig({}) });
+  const [emailProvider, setEmailProvider] = useState<"brevo" | "resend">("brevo");
+  const [emailApiKey, setEmailApiKey] = useState("");
+  const [emailFrom, setEmailFrom] = useState("");
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [emailNotice, setEmailNotice] = useState<string | null>(null);
+  useEffect(() => {
+    const cfg = emailConfigQ.data;
+    if (cfg?.configured) { setEmailProvider(cfg.provider === "resend" ? "resend" : "brevo"); setEmailFrom(cfg.from); }
+  }, [emailConfigQ.data]);
+  const saveEmail = useMutation({
+    mutationFn: () => api.setOwnerEmailConfig({ token, provider: emailProvider, apiKey: emailApiKey.trim(), from: emailFrom.trim() }),
+    onSuccess: () => { void qc.invalidateQueries(); setEmailApiKey(""); setEmailError(null); setEmailNotice(null); },
+    onError: (e) => setEmailError(errMsg(e, t("wrong"))),
+  });
+  const removeEmail = useMutation({
+    mutationFn: () => api.setOwnerEmailConfig({ token, provider: emailProvider, apiKey: "", from: "" }),
+    onSuccess: () => { void qc.invalidateQueries(); setEmailApiKey(""); setEmailFrom(""); setEmailError(null); setEmailNotice(null); },
+    onError: (e) => setEmailError(errMsg(e, t("wrong"))),
+  });
+  const testEmail = useMutation({
+    mutationFn: () => api.sendOwnerTestEmail({ token }),
+    onSuccess: () => { setEmailError(null); setEmailNotice(t("testEmailSent")); },
+    onError: (e) => { setEmailNotice(null); setEmailError(errMsg(e, t("wrong"))); },
   });
   const [pinForm, setPinForm] = useState({ pin: "", confirm: "" });
   const [pinMsg, setPinMsg] = useState<string | null>(null);
@@ -5065,6 +5458,38 @@ function Profile({ token, account, onLogout, appTheme, setAppTheme, onShowGuide,
         </section>
       )}
 
+      {account.isOwner && (
+        <section className="gold-card space-y-3 rounded-3xl p-4">
+          <h2 className="flex items-center gap-2 font-display font-bold text-[var(--text)]"><Mail size={18} className="text-[#b45309]" /> {t("ownerEmail")}</h2>
+          <p className="text-sm font-medium text-[var(--text)]">{emailConfigQ.data?.configured ? t("emailConfigured") : t("emailNotConfigured")}</p>
+          <p className="text-sm text-[var(--dim)]">{t("ownerEmailNote")}</p>
+          <form className="space-y-3" onSubmit={(e) => {
+            e.preventDefault();
+            if (!emailApiKey.trim()) { setEmailError(t("emailNotConfigured")); return; }
+            if (!emailFrom.trim()) { setEmailError(t("emailFrom")); return; }
+            saveEmail.mutate();
+          }}>
+            <Field label={t("emailProvider")}>
+              <select aria-label={t("emailProvider")} className={inputCls} value={emailProvider} onChange={(e) => setEmailProvider(e.target.value === "resend" ? "resend" : "brevo")}>
+                <option value="brevo">Brevo (brevo.com — 300 emails/day free)</option>
+                <option value="resend">Resend (resend.com — 3,000 emails/month free)</option>
+              </select>
+            </Field>
+            <Field label={t("emailFrom")}><input {...FIELDS.setOwnerEmailConfig.from} aria-label={t("emailFrom")} className={inputCls} type="text" autoComplete="off" dir="ltr" value={emailFrom} onChange={(e) => { setEmailFrom(e.target.value); setEmailError(null); }} placeholder="SmartKhata <no-reply@yourdomain.com>" /></Field>
+            <Field label={t("emailApiKey")}><input {...FIELDS.setOwnerEmailConfig.apiKey} aria-label={t("emailApiKey")} className={inputCls} type="password" autoComplete="off" value={emailApiKey} onChange={(e) => { setEmailApiKey(e.target.value); setEmailError(null); }} placeholder={t("emailApiKey")} /></Field>
+            <ErrorNote text={emailError} />
+            {emailNotice && <p role="status" className="rounded-xl bg-[var(--green-bg)] px-3 py-2.5 text-sm font-medium text-[var(--text)]">{emailNotice}</p>}
+            <button type="submit" className={primaryBtn} disabled={saveEmail.isPending}>{saveEmail.isPending ? t("saving") : t("saveEmail")}</button>
+          </form>
+          {emailConfigQ.data?.configured && (
+            <div className="flex flex-wrap items-center gap-4">
+              <button type="button" disabled={testEmail.isPending} onClick={() => testEmail.mutate()} className="text-sm font-semibold text-[var(--accent)]">{testEmail.isPending ? t("wait") : t("sendTestEmail")}</button>
+              <button type="button" disabled={removeEmail.isPending} onClick={() => removeEmail.mutate()} className="text-sm font-semibold text-[var(--red)]">{t("removeEmail")}</button>
+            </div>
+          )}
+        </section>
+      )}
+
       {account.googleLinked && (
         <p className="flex items-center gap-2 rounded-2xl bg-[var(--green-bg)] px-4 py-3 text-sm font-semibold text-[var(--text)]"><GoogleGIcon /> {t("googleLinkedNote")}</p>
       )}
@@ -5106,6 +5531,7 @@ function Profile({ token, account, onLogout, appTheme, setAppTheme, onShowGuide,
       </form>
 
       <button type="button" onClick={() => logout.mutate()} disabled={logout.isPending} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--red-bg)] px-4 py-3 font-semibold text-[var(--red)] disabled:opacity-50"><LogOut size={18} /> {t("logout")}</button>
+      <PrivacyFooterLink onShowPrivacy={onShowPrivacy} />
       <div className="flex flex-col items-center gap-1.5 pb-2 pt-1 text-center">
         <BrandMark size={44} />
         <BrandWordmark className="brand-wordmark-ink text-base" />
@@ -5236,6 +5662,7 @@ export function App() {
   const [staff, setStaff] = useState<StaffMode>(null);
   const [invoiceIntent, setInvoiceIntent] = useState<{ type: "new"; partyId?: number } | { type: "view"; id: number } | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState<boolean>(() => isPrivacyRoute());
   const [profileBannerDismissedFor, setProfileBannerDismissedFor] = useState<number | null>(null);
   const [unlockedFor, setUnlockedFor] = useState<number | null>(() => {
     const saved = typeof sessionStorage !== "undefined" ? Number(sessionStorage.getItem("smartkhata-unlocked")) : 0;
@@ -5305,7 +5732,7 @@ export function App() {
   // keep the previous screen's scroll position).
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [tab, module, partyId]);
+  }, [tab, module, partyId, privacyOpen]);
 
   // A loaded account proves the server is reachable, even when
   // navigator.onLine wrongly reports offline (some webviews do).
@@ -5438,8 +5865,10 @@ export function App() {
             <button type="button" onClick={() => setStaff(null)} className="text-[var(--red)]">{t("logout")}</button>
           </div>
         )}
-        {!token || (me.data && !account) ? (
-          <AuthScreen onToken={handleToken} appTheme={appTheme} setAppTheme={setAppTheme} />
+        {privacyOpen ? (
+          <PrivacyPage onClose={() => setPrivacyOpen(false)} />
+        ) : !token || (me.data && !account) ? (
+          <AuthScreen onToken={handleToken} appTheme={appTheme} setAppTheme={setAppTheme} onShowPrivacy={() => setPrivacyOpen(true)} />
         ) : !account ? (
           <Splash error={me.isError} onRetry={() => void me.refetch()} onLogout={handleLogout} />
         ) : account.hasAppPin && unlockedFor !== account.id ? (
@@ -5473,7 +5902,8 @@ export function App() {
               {tab === "profile" && <Profile token={token} account={account} nav={nav} onLogout={handleLogout} appTheme={appTheme} setAppTheme={setAppTheme}
                 onShowGuide={() => setGuideOpen(true)}
                 onLockNow={() => { sessionStorage.removeItem("smartkhata-unlocked"); setUnlockedFor(null); }}
-                onPinSet={() => { sessionStorage.setItem("smartkhata-unlocked", String(account.id)); setUnlockedFor(account.id); }} />}
+                onPinSet={() => { sessionStorage.setItem("smartkhata-unlocked", String(account.id)); setUnlockedFor(account.id); }}
+                onShowPrivacy={() => setPrivacyOpen(true)} />}
             </main>
             <button type="button" aria-label={t("aiAssistant")} aria-current={tab === "ai" ? "page" : undefined}
               onClick={() => nav("ai")}

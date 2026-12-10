@@ -536,13 +536,23 @@ export type SharePdfResult = {
    back in the SAME tap (open WhatsApp with the server PDF link) —
    waiting for a rejected share() promise can lose the user gesture
    and the webview then blocks opening WhatsApp too. */
-export function pdfFileShareUnsupportedReason(blob: Blob, filename: string): string | null {
-  let file: File;
+/* Build the shareable PDF File ONCE, when the invoice/khata page
+   opens, and cache it. The Share tap then hands this exact File to
+   navigator.share synchronously — no async work, no File construction
+   inside the tap — so Android Chrome keeps the user gesture and
+   WhatsApp receives the PDF file itself, never a link. */
+export function createPdfFile(blob: Blob, filename: string): File | null {
   try {
-    file = new File([blob], filename, { type: "application/pdf" });
-  } catch (e) {
-    return e instanceof Error ? e.name : "File";
+    const safe = filename.toLowerCase().endsWith(".pdf") ? filename : `${filename}.pdf`;
+    return new File([blob], safe, { type: "application/pdf", lastModified: Date.now() });
+  } catch {
+    return null;
   }
+}
+
+export function pdfFileShareUnsupportedReason(blob: Blob | File, filename: string): string | null {
+  const file = blob instanceof File ? blob : createPdfFile(blob, filename);
+  if (!file) return "File";
   const nav = navigator as Navigator & {
     canShare?: (data: { files: File[] }) => boolean;
     share?: (data: { files: File[] }) => Promise<void>;
@@ -557,17 +567,14 @@ export function pdfFileShareUnsupportedReason(blob: Blob, filename: string): str
   return null;
 }
 
-export function sharePdfFile(blob: Blob, filename: string): Promise<SharePdfResult> {
-  // Everything here runs synchronously inside the tap. Every step is
+export function sharePdfFile(blob: Blob | File, filename: string): Promise<SharePdfResult> {
+  // Everything here runs synchronously inside the tap, with the
+  // pre-built cached File when the caller has one. Every step is
   // guarded: on some phone webviews `new File(...)` or `navigator.share`
   // itself throws, and an uncaught throw used to leave the button stuck
   // on "Preparing PDF…" with no message at all.
-  let file: File;
-  try {
-    file = new File([blob], filename, { type: "application/pdf" });
-  } catch (e) {
-    return Promise.resolve({ status: "unsupported", reason: e instanceof Error ? e.name : "File" });
-  }
+  const file = blob instanceof File ? blob : createPdfFile(blob, filename);
+  if (!file) return Promise.resolve({ status: "unsupported", reason: "File" });
   const nav = navigator as Navigator & {
     canShare?: (data: { files: File[] }) => boolean;
     share?: (data: { files: File[] }) => Promise<void>;

@@ -1051,5 +1051,130 @@
   "clientId": {
    "maxLength": 200
   }
+ },
+ "getEmailConfig": {},
+ "setOwnerEmailConfig": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "provider": {},
+  "apiKey": {
+   "maxLength": 300
+  },
+  "from": {
+   "maxLength": 200
+  }
+ },
+ "sendOwnerTestEmail": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  }
+ },
+ "requestPasswordReset": {
+  "email": {
+   "maxLength": 120
+  }
+ },
+ "resetPassword": {
+  "email": {
+   "maxLength": 120
+  },
+  "code": {
+   "maxLength": 6,
+   "minLength": 6
+  },
+  "newPassword": {
+   "maxLength": 72,
+   "minLength": 6
+  }
+ },
+ "searchCustomerBalance": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "query": {
+   "maxLength": 100,
+   "minLength": 1
+  }
+ },
+ "listExpenses": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "month": {}
+ },
+ "addExpense": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "shopId": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "amount": {
+   "max": 1000000000,
+   "min": 0
+  },
+  "category": {
+   "maxLength": 60,
+   "minLength": 1
+  },
+  "title": {
+   "maxLength": 120,
+   "minLength": 1
+  },
+  "note": {
+   "maxLength": 300
+  },
+  "date": {}
+ },
+ "updateExpense": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "id": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  },
+  "amount": {
+   "max": 1000000000,
+   "min": 0
+  },
+  "category": {
+   "maxLength": 60,
+   "minLength": 1
+  },
+  "title": {
+   "maxLength": 120,
+   "minLength": 1
+  },
+  "note": {
+   "maxLength": 300
+  },
+  "date": {}
+ },
+ "deleteExpense": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "id": {
+   "max": 9007199254740991,
+   "min": 0,
+   "step": 1
+  }
  }
 }
