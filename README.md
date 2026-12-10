@@ -6,7 +6,7 @@ sab features sab users ke liye khule, WhatsApp par PDF share, Logo 1, aur Gmail 
 "Continue with Google" signup/login). Koi Try Demo
 nahi, koi POS nahi.
 
-ZIP ke andar app pehle se bani hui hai (`public/` + `server.js`). Hostinger par
+ZIP ke andar app pehle se bani hui hai (`public/` + `server.cjs` + `app.mjs` + `chunk-*.mjs`). Hostinger par
 sirf upload + settings karni hain, code build nahi karna.
 
 > **Zaroori baat:** Ye nayi hosting par fresh database se shuru hogi. Muse
@@ -40,7 +40,7 @@ sirf upload + settings karni hain, code build nahi karna.
 4. **Upload ZIP** choose karke `SmartKhata-Hostinger-Deploy.zip` upload karo.
 5. **Node.js version:** 20 ya 22 select karo (22 best hai).
 6. Settings mein ye rakho:
-   - **Start command / Entry file:** `server.js` (ya `npm start`)
+   - **Start command / Entry file:** `server.cjs` (ya `npm start`) — Hostinger `server.js` ko `require()` se load karta hai aur wo top-level await ki wajah se fail hota hai (ERR_REQUIRE_ASYNC_MODULE / 503), is liye entry `server.cjs` hai jo `app.mjs` ko load karta hai.
    - **Build command:** khali chhoro — app prebuilt hai. Agar lazmi mange to
      `npm run build` likh do, wo sirf message print karta hai.
    - **Output / root folder:** khali / default (ZIP ki root hi app hai).
@@ -157,7 +157,7 @@ zaroorat nahi, aur apna Google password kisi ko mat do.**
   `data/` folder mein save hoti hain. Redeploy/zip dobara upload karte
   waqt `data/` folder delete na karo, warna photos/PDF links khatam ho
   jayenge. (Khata/invoice ka asal data MySQL mein rehta hai.)
-- `server.js` ke saath wali `chunk-*.js` files delete mat karo — server
+- `server.cjs` ke saath wali `chunk-*.mjs` files delete mat karo — server
   unhi se chalta hai.
 - App update karna ho to nayi ZIP upload karke redeploy karo; database aur
   `data/` folder waisa hi rahega, users ka data nahi urega.
@@ -186,9 +186,9 @@ zaroorat nahi, aur apna Google password kisi ko mat do.**
 
 ## Package ke andar kya hai
 
-- `server.js` + `chunk-*.js` — Node server (PORT environment se leta hai)
+- `server.cjs` + `app.mjs` + `chunk-*.mjs` — Node server (PORT environment se leta hai)
 - `public/` — bani hui app (Logo 1 ke saath)
-- `package.json` — `npm start` = `node server.js`, sirf `mysql2` dependency
+- `package.json` — `npm start` = `node server.cjs`, sirf `mysql2` dependency
 - `.env.example` — environment variables ki misaal (asal values hPanel mein)
 - `src/` — app ka source code (client + server), mustaqbil ki tabdeeli ke liye
 - `build.mjs` — developer ke liye dobara build karne ki script (Bun chahiye;
