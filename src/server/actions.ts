@@ -344,6 +344,115 @@ async function aiGate(ctx: Ctx, account: AccountRow): Promise<AiGate> {
   return { key, reason: null };
 }
 
+/* Email (welcome + forgot-password codes) via the owner's free email
+   provider — Brevo or Resend. The owner pastes ONE API key himself in
+   Profile > Owner: Email (or sets BREVO_API_KEY / RESEND_API_KEY +
+   EMAIL_FROM in his hosting environment variables). The key is stored
+   server-side in app_settings and never returned to any client. With
+   no key configured nothing is sent and the UI shows a setup note —
+   the app never pretends an email went out. */
+const EMAIL_PROVIDER_KEY = "email_provider";
+const EMAIL_API_KEY_KEY = "email_api_key";
+const EMAIL_FROM_KEY = "email_from";
+// Optional provider API base override (proxy/testing); "" = real APIs.
+// The standalone hosting build fills this from EMAIL_API_BASE_URL.
+const EMAIL_API_BASE: string = process.env.EMAIL_API_BASE_URL || "";
+
+async function appSetting(ctx: Ctx, key: string): Promise<string> {
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select().from(schema.appSettings)
+    .where(eq(schema.appSettings.settingKey, key)).limit(1);
+  return (rows[0]?.settingValue ?? "").trim();
+}
+
+async function setAppSetting(ctx: Ctx, key: string, value: string): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const existing = await db.select().from(schema.appSettings)
+    .where(eq(schema.appSettings.settingKey, key)).limit(1);
+  if (existing[0]) {
+    await db.update(schema.appSettings).set({ settingValue: value })
+      .where(eq(schema.appSettings.id, existing[0].id));
+  } else {
+    await db.insert(schema.appSettings).values({ settingKey: key, settingValue: value });
+  }
+}
+
+type EmailConfig = { provider: "brevo" | "resend" | ""; apiKey: string; from: string };
+async function emailConfig(ctx: Ctx): Promise<EmailConfig> {
+  const storedProvider = await appSetting(ctx, EMAIL_PROVIDER_KEY);
+  const storedKey = await appSetting(ctx, EMAIL_API_KEY_KEY);
+  const storedFrom = await appSetting(ctx, EMAIL_FROM_KEY);
+  const provider = storedProvider === "brevo" || storedProvider === "resend" ? storedProvider : "";
+  if (storedKey && provider) return { provider, apiKey: storedKey, from: storedFrom || process.env.EMAIL_FROM || "" };
+  if (process.env.BREVO_API_KEY) return { provider: "brevo", apiKey: process.env.BREVO_API_KEY, from: storedFrom || process.env.EMAIL_FROM || "" };
+  if (process.env.RESEND_API_KEY) return { provider: "resend", apiKey: process.env.RESEND_API_KEY, from: storedFrom || process.env.EMAIL_FROM || "" };
+  return { provider, apiKey: storedKey, from: storedFrom || process.env.EMAIL_FROM || "" };
+}
+const emailConfigured = (c: EmailConfig) => Boolean(c.provider && c.apiKey && c.from);
+
+function parseFrom(from: string): { name: string; email: string } {
+  const match = from.match(/^(.*?)<\s*([^<>\s]+@[^<>\s]+)\s*>$/);
+  if (match) return { name: (match[1] ?? "").trim() || "SmartKhata", email: match[2] ?? "" };
+  return { name: "SmartKhata", email: from.trim() };
+}
+
+// Sends one email through the configured provider. Returns false when
+// email is not set up yet; throws on a provider/network failure so
+// callers that must know (owner test email) can report it.
+async function sendEmail(ctx: Ctx, to: string, toName: string, subject: string, text: string): Promise<boolean> {
+  const config = await emailConfig(ctx);
+  if (!emailConfigured(config)) return false;
+  const sender = parseFrom(config.from);
+  const html = text.split("\n").map((line) =>
+    `<p style="margin:0 0 12px;font-family:Arial,sans-serif;font-size:15px;color:#14201a">${line.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</p>`).join("");
+  const signal = typeof AbortSignal !== "undefined" && "timeout" in AbortSignal
+    ? AbortSignal.timeout(10000) : undefined;
+  let res: Response;
+  if (config.provider === "brevo") {
+    res = await fetch(EMAIL_API_BASE ? `${EMAIL_API_BASE.replace(/\/$/, "")}/brevo` : "https://api.brevo.com/v3/smtp/email", {
+      method: "POST", signal,
+      headers: { "Content-Type": "application/json", "api-key": config.apiKey },
+      body: JSON.stringify({
+        sender: { name: sender.name, email: sender.email },
+        to: [{ email: to, name: toName || to }],
+        subject, textContent: text, htmlContent: html,
+      }),
+    });
+  } else {
+    res = await fetch(EMAIL_API_BASE ? `${EMAIL_API_BASE.replace(/\/$/, "")}/resend` : "https://api.resend.com/emails", {
+      method: "POST", signal,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiKey}` },
+      body: JSON.stringify({
+        from: `${sender.name} <${sender.email}>`,
+        to: [to], subject, text, html,
+      }),
+    });
+  }
+  if (!res.ok) throw new Error(`Email provider request failed (${res.status})`);
+  return true;
+}
+
+// Welcome email on signup (manual + Google). Best-effort: signup must
+// never fail because email is unset or the provider hiccuped.
+async function sendWelcomeEmail(ctx: Ctx, account: { name: string; email: string }): Promise<void> {
+  try {
+    await sendEmail(ctx, account.email, account.name, "Welcome to SmartKhata!",
+      `Assalam-o-Alaikum ${account.name},\n\nWelcome to SmartKhata — your khata and invoice app is ready. SmartKhata is totally free: no registration fee, no monthly subscription, all features unlocked.\n\nAdd your first customer in Khata, or create your first invoice.\n\n— SmartKhata`);
+  } catch { /* welcome email is best-effort */ }
+}
+
+const RESET_CODE_TTL_MS = 15 * 60 * 1000;
+const RESET_MAX_PER_HOUR = 5;
+const RESET_COOLDOWN_MS = 60 * 1000;
+const RESET_MAX_ATTEMPTS = 5;
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
 async function partyPhotoUrl(ctx: Ctx, key: string): Promise<string> {
   if (!key) return "";
   try { return await ctx.blobs.getUrl(key); } catch { return ""; }
@@ -501,6 +610,7 @@ export const Actions = {
       const account = inserted[0];
       if (!account) throw new Error("Could not create account, please try again.");
       const token = await newSession(ctx, account.id);
+      await sendWelcomeEmail(ctx, account);
       ctx.invalidateQueries();
       return { token, account: await accountOut(ctx, account) };
     },
@@ -618,6 +728,7 @@ export const Actions = {
         account = fixed[0] ?? { ...account, profileComplete: 1, shopName: account.shopName || account.name };
       }
       const token = await newSession(ctx, account.id);
+      if (isNew) await sendWelcomeEmail(ctx, account);
       ctx.invalidateQueries();
       return { token, account: await accountOut(ctx, account), isNew };
     },
@@ -654,6 +765,164 @@ export const Actions = {
       if (!row) throw new Error("Could not save your business details.");
       ctx.invalidateQueries();
       return { account: await accountOut(ctx, row) };
+    },
+  }),
+
+getEmailConfig: defineAction({
+    description: "Public email setup status for the forgot-password screen and the owner's Profile: whether the owner has configured a Brevo/Resend API key and sender address. The API key itself is never returned.",
+    request: z.object({}),
+    response: z.object({
+      configured: z.boolean(),
+      provider: z.enum(["", "brevo", "resend"]),
+      from: z.string(),
+    }),
+    async handler(ctx) {
+      const config = await emailConfig(ctx);
+      return { configured: emailConfigured(config), provider: config.provider, from: config.from };
+    },
+  }),
+
+  setOwnerEmailConfig: defineAction({
+    description: "Owner only: save, replace or remove (empty API key) the Brevo or Resend API key and sender address used for welcome and forgot-password emails for all users. The owner creates the free provider account himself and pastes the key here; it is stored server-side and never returned to any client.",
+    request: z.object({
+      token: tokenField,
+      provider: z.enum(["brevo", "resend"]),
+      apiKey: z.string().trim().max(300),
+      from: z.string().trim().max(200),
+    }),
+    response: z.object({ configured: z.boolean(), provider: z.enum(["", "brevo", "resend"]), from: z.string() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      if (!account.isOwner) throw new Error("Only the app owner can change the email settings.");
+      if (args.apiKey) {
+        if (args.apiKey.length < 10 || /\s/.test(args.apiKey)) {
+          throw new Error("That does not look like a valid API key. Please paste the full key.");
+        }
+        if (!/^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/.test(parseFrom(args.from).email)) {
+          throw new Error("Please write the sender email address (the verified sender/domain in Brevo or Resend), e.g. SmartKhata <no-reply@yourdomain.com>.");
+        }
+      }
+      await setAppSetting(ctx, EMAIL_PROVIDER_KEY, args.apiKey ? args.provider : "");
+      await setAppSetting(ctx, EMAIL_API_KEY_KEY, args.apiKey);
+      await setAppSetting(ctx, EMAIL_FROM_KEY, args.apiKey ? args.from : "");
+      ctx.invalidateQueries();
+      const config = await emailConfig(ctx);
+      return { configured: emailConfigured(config), provider: config.provider, from: config.from };
+    },
+  }),
+
+  sendOwnerTestEmail: defineAction({
+    description: "Owner only: send a test email to the owner's own address through the configured Brevo/Resend provider, to verify the API key and sender before users rely on password-reset codes.",
+    request: z.object({ token: tokenField }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      if (!account.isOwner) throw new Error("Only the app owner can send a test email.");
+      const config = await emailConfig(ctx);
+      if (!emailConfigured(config)) {
+        throw new Error("Email is not set up yet — paste your Brevo or Resend API key and sender address first.");
+      }
+      try {
+        await sendEmail(ctx, account.email, account.name, "SmartKhata test email",
+          `Assalam-o-Alaikum ${account.name},\n\nThis is a test email from SmartKhata. Email is working — welcome emails and forgot-password codes will now reach your users.\n\n— SmartKhata`);
+      } catch {
+        throw new Error("Test email could not be sent. Please check the API key and that the sender address/domain is verified in Brevo or Resend.");
+      }
+      return { ok: true };
+    },
+  }),
+
+  requestPasswordReset: defineAction({
+    description: "Forgot password step 1: email a 6-digit reset code (valid 15 minutes) if an account exists for the email. The response is always generic so it never reveals whether an account exists; configured=false means the owner has not set up email yet and nothing was sent. Google-only accounts can also set a password with this code, or simply use Continue with Google.",
+    request: z.object({ email: z.string().trim().toLowerCase().email().max(120) }),
+    response: z.object({ ok: z.boolean(), configured: z.boolean() }),
+    async handler(ctx, args) {
+      const config = await emailConfig(ctx);
+      if (!emailConfigured(config)) return { ok: true, configured: false };
+      const db = ctx.db<typeof schema>();
+      const now = Date.now();
+      const recent = (await db.select().from(schema.passwordResets)
+        .where(eq(schema.passwordResets.email, args.email))
+        .orderBy(desc(schema.passwordResets.id))).slice(0, 20);
+      const lastHour = recent.filter((r) => now - new Date(r.createdAt).getTime() < 60 * 60 * 1000);
+      const latest = recent[0];
+      // Rate limit + cooldown: answer generically, send nothing.
+      if (lastHour.length >= RESET_MAX_PER_HOUR
+          || (latest && now - new Date(latest.createdAt).getTime() < RESET_COOLDOWN_MS)) {
+        return { ok: true, configured: true };
+      }
+      const account = (await db.select().from(schema.accounts)
+        .where(eq(schema.accounts.email, args.email)).limit(1))[0];
+      // Any older unused code stops working once a new one is issued.
+      await db.update(schema.passwordResets).set({ usedAt: new Date(now) })
+        .where(eq(schema.passwordResets.email, args.email));
+      if (!account || account.isDemo) {
+        // Rate-limit marker only; no email, no account revealed.
+        await db.insert(schema.passwordResets).values({
+          accountId: 0, email: args.email, codeHash: "",
+          expiresAt: new Date(now + RESET_CODE_TTL_MS), usedAt: new Date(now),
+        });
+        return { ok: true, configured: true };
+      }
+      const code = String((crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) % 1_000_000).padStart(6, "0");
+      const inserted = await db.insert(schema.passwordResets).values({
+        accountId: account.id, email: args.email,
+        codeHash: await sha256(`${args.email}:${code}`),
+        expiresAt: new Date(now + RESET_CODE_TTL_MS),
+      }).returning();
+      try {
+        await sendEmail(ctx, account.email, account.name, "Your SmartKhata password reset code",
+          `Assalam-o-Alaikum ${account.name},\n\nYour SmartKhata password reset code is: ${code}\n\nIt works for 15 minutes and can be used once. If you signed up with Google, you can also just use Continue with Google, or set a password with this code.\n\nIf you did not ask for this, ignore this email — your password stays unchanged.\n\n— SmartKhata`);
+      } catch {
+        // Provider failure: kill the code, keep the generic answer.
+        const row = inserted[0];
+        if (row) await db.update(schema.passwordResets).set({ usedAt: new Date() })
+          .where(eq(schema.passwordResets.id, row.id));
+      }
+      return { ok: true, configured: true };
+    },
+  }),
+
+  resetPassword: defineAction({
+    description: "Forgot password step 2: verify the emailed 6-digit code and set a new password. Wrong or expired codes get one generic error; after a successful reset every existing session is signed out.",
+    request: z.object({
+      email: z.string().trim().toLowerCase().email().max(120),
+      code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code from your email."),
+      newPassword: z.string().min(6).max(72),
+    }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const generic = new Error("That code is wrong or has expired. Please request a new code.");
+      const row = (await db.select().from(schema.passwordResets)
+        .where(eq(schema.passwordResets.email, args.email))
+        .orderBy(desc(schema.passwordResets.id)).limit(1))[0];
+      if (!row || !row.accountId || !row.codeHash || row.usedAt
+          || new Date(row.expiresAt).getTime() <= Date.now()
+          || row.attempts >= RESET_MAX_ATTEMPTS) {
+        throw generic;
+      }
+      const hash = await sha256(`${args.email}:${args.code}`);
+      if (!timingSafeEqual(hash, row.codeHash)) {
+        const attempts = row.attempts + 1;
+        await db.update(schema.passwordResets)
+          .set({ attempts, ...(attempts >= RESET_MAX_ATTEMPTS ? { usedAt: new Date() } : {}) })
+          .where(eq(schema.passwordResets.id, row.id));
+        throw generic;
+      }
+      const account = (await db.select().from(schema.accounts)
+        .where(eq(schema.accounts.id, row.accountId)).limit(1))[0];
+      if (!account || account.email !== args.email) throw generic;
+      const salt = crypto.randomUUID();
+      await db.update(schema.accounts)
+        .set({ salt, passwordHash: await sha256(`${salt}:${args.newPassword}`) })
+        .where(eq(schema.accounts.id, account.id));
+      await db.update(schema.passwordResets).set({ usedAt: new Date() })
+        .where(eq(schema.passwordResets.email, args.email));
+      // Sign out every device/session for this account.
+      await db.delete(schema.sessions).where(eq(schema.sessions.accountId, account.id));
+      ctx.invalidateQueries();
+      return { ok: true };
     },
   }),
 
@@ -789,6 +1058,8 @@ export const Actions = {
       pendingInvoiceCount: z.number(),
       todayCashIn: z.number(),
       todayCashOut: z.number(),
+      todayExpense: z.number(),
+      monthExpense: z.number(),
       cashBalance: z.number(),
       lowStockCount: z.number(),
       lowStockItems: z.array(z.object({ id: z.number(), name: z.string(), qty: z.number(), unit: z.string() })),
@@ -860,6 +1131,11 @@ export const Actions = {
       const cashRows = args.shopId === undefined ? allCash : allCash.filter((x) => x.shopId === args.shopId);
       const todayCashIn = cashRows.filter((x) => x.date === args.today && x.direction === "in").reduce((sum, x) => sum + x.amount, 0);
       const todayCashOut = cashRows.filter((x) => x.date === args.today && x.direction === "out").reduce((sum, x) => sum + x.amount, 0);
+      // Daily expenses are categorized cash-out rows in the same ledger:
+      // already inside todayCashOut/cashBalance, counted once.
+      const expenseRows = cashRows.filter((x) => x.direction === "out" && x.expenseCategory);
+      const todayExpense = expenseRows.filter((x) => x.date === args.today).reduce((sum, x) => sum + x.amount, 0);
+      const monthExpense = expenseRows.filter((x) => x.date.startsWith(monthPrefix)).reduce((sum, x) => sum + x.amount, 0);
       const cashBalance = cashRows.reduce((sum, x) => sum + (x.direction === "in" ? x.amount : -x.amount), 0);
       const allStock = await db.select().from(schema.stockItems).where(eq(schema.stockItems.accountId, account.id));
       const stockRows = args.shopId === undefined ? allStock : allStock.filter((x) => x.shopId === args.shopId);
@@ -881,7 +1157,7 @@ export const Actions = {
         customerCount: parties.filter((x) => x.kind === "customer").length,
         supplierCount: parties.filter((x) => x.kind === "supplier").length,
         pendingInvoiceCount: invoices.filter((x) => x.total - x.paid > 0).length,
-        todayCashIn, todayCashOut, cashBalance,
+        todayCashIn, todayCashOut, todayExpense, monthExpense, cashBalance,
         lowStockCount: lowStock.length,
         lowStockItems: lowStock.slice(0, 5).map((x) => ({ id: x.id, name: x.name, qty: x.qty, unit: x.unit })),
         duesCount: dueEntries.length,
@@ -1717,14 +1993,14 @@ export const Actions = {
   listCash: defineAction({
     description: "Cash book entries and cash-in-hand balance for a shop.",
     request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0) }),
-    response: z.object({ balance: z.number(), entries: z.array(z.object({ id: z.number(), direction: z.enum(["in", "out"]), amount: z.number(), detail: z.string(), date: z.string() })) }),
+    response: z.object({ balance: z.number(), entries: z.array(z.object({ id: z.number(), direction: z.enum(["in", "out"]), amount: z.number(), detail: z.string(), expenseCategory: z.string(), expenseTitle: z.string(), date: z.string() })) }),
     async handler(ctx, args) {
       const account = await requireAccount(ctx, args.token);
       const db = ctx.db<typeof schema>();
       const rows = await db.select().from(schema.cashEntries).where(eq(schema.cashEntries.accountId, account.id)).orderBy(desc(schema.cashEntries.id));
       const entries = rows.filter((r) => r.shopId === args.shopId);
       const balance = entries.reduce((s, e) => s + (e.direction === "in" ? e.amount : -e.amount), 0);
-      return { balance, entries: entries.map((e) => ({ id: e.id, direction: e.direction, amount: e.amount, detail: e.detail, date: e.date })) };
+      return { balance, entries: entries.map((e) => ({ id: e.id, direction: e.direction, amount: e.amount, detail: e.detail, expenseCategory: e.expenseCategory, expenseTitle: e.expenseTitle, date: e.date })) };
     },
   }),
 
@@ -1748,6 +2024,86 @@ export const Actions = {
     async handler(ctx, args) {
       const account = await requireAccount(ctx, args.token);
       const db = ctx.db<typeof schema>();
+      await db.delete(schema.cashEntries).where(and(eq(schema.cashEntries.id, args.id), eq(schema.cashEntries.accountId, account.id)));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  listExpenses: defineAction({
+    description: "Daily expenses for one month (categorized cash-out entries), newest date first, with per-date totals and the month total.",
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0), month: z.string().regex(/^\d{4}-\d{2}$/) }),
+    response: z.object({
+      monthTotal: z.number(),
+      dailyTotals: z.array(z.object({ date: z.string(), total: z.number(), count: z.number() })),
+      entries: z.array(z.object({ id: z.number(), amount: z.number(), category: z.string(), title: z.string(), note: z.string(), date: z.string() })),
+    }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.cashEntries).where(eq(schema.cashEntries.accountId, account.id)).orderBy(desc(schema.cashEntries.id));
+      const entries = rows
+        .filter((r) => r.shopId === args.shopId && r.direction === "out" && r.expenseCategory && r.date.startsWith(args.month))
+        .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id);
+      const daily = new Map<string, { date: string; total: number; count: number }>();
+      for (const e of entries) {
+        const day = daily.get(e.date) ?? { date: e.date, total: 0, count: 0 };
+        day.total += e.amount;
+        day.count += 1;
+        daily.set(e.date, day);
+      }
+      return {
+        monthTotal: entries.reduce((s, e) => s + e.amount, 0),
+        dailyTotals: [...daily.values()].sort((a, b) => b.date.localeCompare(a.date)),
+        entries: entries.map((e) => ({ id: e.id, amount: e.amount, category: e.expenseCategory, title: e.expenseTitle, note: e.detail, date: e.date })),
+      };
+    },
+  }),
+
+  addExpense: defineAction({
+    description: "Add a daily expense (amount, category, title, note, date). Saved as a categorized cash-out entry, so cash-in-hand drops exactly once — no double counting.",
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0), amount: z.number().positive().max(1000000000), category: z.string().trim().min(1).max(60), title: z.string().trim().min(1).max(120), note: z.string().trim().max(300).default(""), date: dateField }),
+    response: z.object({ id: z.number() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const inserted = await db.insert(schema.cashEntries).values({
+        accountId: account.id, shopId: args.shopId, direction: "out", amount: args.amount,
+        detail: args.note, expenseCategory: args.category, expenseTitle: args.title, date: args.date,
+      }).returning();
+      ctx.invalidateQueries();
+      return { id: inserted[0]?.id ?? 0 };
+    },
+  }),
+
+  updateExpense: defineAction({
+    description: "Edit a daily expense (amount, category, title, note, date); its cash-out entry updates with it.",
+    request: z.object({ token: tokenField, id: z.number().int().positive(), amount: z.number().positive().max(1000000000), category: z.string().trim().min(1).max(60), title: z.string().trim().min(1).max(120), note: z.string().trim().max(300).default(""), date: dateField }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.cashEntries).where(and(eq(schema.cashEntries.id, args.id), eq(schema.cashEntries.accountId, account.id))).limit(1);
+      const row = rows[0];
+      if (!row || row.direction !== "out" || !row.expenseCategory) throw new Error("Expense not found.");
+      await db.update(schema.cashEntries)
+        .set({ amount: args.amount, detail: args.note, expenseCategory: args.category, expenseTitle: args.title, date: args.date })
+        .where(and(eq(schema.cashEntries.id, args.id), eq(schema.cashEntries.accountId, account.id)));
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  deleteExpense: defineAction({
+    description: "Delete a daily expense; its cash-out entry is removed with it.",
+    request: z.object({ token: tokenField, id: z.number().int().positive() }),
+    response: z.object({ ok: z.boolean() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db.select().from(schema.cashEntries).where(and(eq(schema.cashEntries.id, args.id), eq(schema.cashEntries.accountId, account.id))).limit(1);
+      const row = rows[0];
+      if (!row || row.direction !== "out" || !row.expenseCategory) throw new Error("Expense not found.");
       await db.delete(schema.cashEntries).where(and(eq(schema.cashEntries.id, args.id), eq(schema.cashEntries.accountId, account.id)));
       ctx.invalidateQueries();
       return { ok: true };
@@ -1959,7 +2315,7 @@ export const Actions = {
   getReport: defineAction({
     description: "Daily/monthly sales, received, due, cash and estimated profit summary.",
     request: z.object({ token: tokenField, today: dateField, shopId: z.number().int().min(0).optional() }),
-    response: z.object({ todaySale: z.number(), monthSale: z.number(), monthReceived: z.number(), monthDue: z.number(), monthProfit: z.number(), invoiceCount: z.number(), cashIn: z.number(), cashOut: z.number(), cashBalance: z.number(), lena: z.number(), dena: z.number(), daily: z.array(z.object({ date: z.string(), sale: z.number() })) }),
+    response: z.object({ todaySale: z.number(), monthSale: z.number(), monthReceived: z.number(), monthDue: z.number(), monthProfit: z.number(), invoiceCount: z.number(), cashIn: z.number(), cashOut: z.number(), todayExpense: z.number(), monthExpense: z.number(), cashBalance: z.number(), lena: z.number(), dena: z.number(), daily: z.array(z.object({ date: z.string(), sale: z.number(), expense: z.number() })) }),
     async handler(ctx, args) {
       const account = await requireAccount(ctx, args.token);
       const db = ctx.db<typeof schema>();
@@ -1981,8 +2337,20 @@ export const Actions = {
       const { parties, balance } = await partyBalances(ctx, account.id, args.shopId);
       let lena = 0; let dena = 0;
       for (const p of parties) { const b = balance.get(p.id) ?? 0; if (b > 0) lena += b; else dena += -b; }
-      const dailyMap = new Map<string, number>();
-      for (const inv of monthInv) dailyMap.set(inv.date, (dailyMap.get(inv.date) ?? 0) + inv.total);
+      // Expenses are categorized cash-out rows: already inside cashOut
+      // above, reported separately here without double counting.
+      const monthExpenses = cash.filter((x) => x.direction === "out" && x.expenseCategory);
+      const dailyMap = new Map<string, { sale: number; expense: number }>();
+      for (const inv of monthInv) {
+        const day = dailyMap.get(inv.date) ?? { sale: 0, expense: 0 };
+        day.sale += inv.total;
+        dailyMap.set(inv.date, day);
+      }
+      for (const exp of monthExpenses) {
+        const day = dailyMap.get(exp.date) ?? { sale: 0, expense: 0 };
+        day.expense += exp.amount;
+        dailyMap.set(exp.date, day);
+      }
       return {
         todaySale: invoices.filter((x) => x.date === args.today).reduce((s, x) => s + x.total, 0),
         monthSale: monthInv.reduce((s, x) => s + x.total, 0),
@@ -1992,9 +2360,11 @@ export const Actions = {
         invoiceCount: monthInv.length,
         cashIn: cash.filter((x) => x.direction === "in").reduce((s, x) => s + x.amount, 0),
         cashOut: cash.filter((x) => x.direction === "out").reduce((s, x) => s + x.amount, 0),
+        todayExpense: monthExpenses.filter((x) => x.date === args.today).reduce((s, x) => s + x.amount, 0),
+        monthExpense: monthExpenses.reduce((s, x) => s + x.amount, 0),
         cashBalance: cash.reduce((s, x) => s + (x.direction === "in" ? x.amount : -x.amount), 0),
         lena, dena,
-        daily: [...dailyMap.entries()].sort().map(([date, sale]) => ({ date, sale })),
+        daily: [...dailyMap.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, day]) => ({ date, sale: day.sale, expense: day.expense })),
       };
     },
   }),
@@ -2088,6 +2458,65 @@ export const Actions = {
       const entries = (await db.select().from(schema.khataEntries).where(eq(schema.khataEntries.partyId, party.id)).orderBy(desc(schema.khataEntries.id))).filter((x) => !x.deletedAt);
       const balance = entries.reduce((s, e) => s + (e.direction === "diya" ? e.amount : -e.amount), 0);
       return { found: true, shopName: accRows[0]?.shopName ?? "", partyName: party.name, balance, currency: accRows[0]?.currency ?? "PKR", entries: entries.slice(0, 50).map((e) => ({ direction: e.direction, amount: e.amount, detail: e.detail, date: e.date })) };
+    },
+  }),
+
+  searchCustomerBalance: defineAction({
+    description: "Search the logged-in account's own customers by name (partial, case-insensitive), phone number or customer code, returning matching balances with recent entries. Never returns another shop's customers; the public code view stays code-only.",
+    request: z.object({ token: tokenField, query: z.string().trim().min(1).max(100) }),
+    response: z.object({
+      shopName: z.string(),
+      currency: z.string(),
+      matches: z.array(z.object({
+        partyId: z.number(),
+        name: z.string(),
+        phone: z.string(),
+        balance: z.number(),
+        entries: z.array(z.object({ direction: z.enum(["diya", "liya"]), amount: z.number(), detail: z.string(), date: z.string() })),
+      })),
+    }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const { parties, entries, balance } = await partyBalances(ctx, account.id);
+      const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+      const alnum = (s: string) => norm(s).replace(/[^a-z0-9]/g, "");
+      const q = norm(args.query);
+      const qAlnum = alnum(args.query);
+      const qDigits = args.query.replace(/\D/g, "");
+      const phoneNeedles = qDigits.length >= 3
+        ? [...new Set([qDigits, qDigits.replace(/^0+/, "")])].filter((x) => x.length >= 3)
+        : [];
+      const scored = parties
+        .filter((p) => p.kind === "customer")
+        .map((p) => {
+          const name = norm(p.name);
+          const phoneDigits = p.phone.replace(/\D/g, "");
+          const codeAlnum = alnum(p.shareCode);
+          let score = -1;
+          if (name === q) score = 0;
+          else if (name.startsWith(q)) score = 1;
+          else if (name.includes(q)) score = 2;
+          else if (phoneNeedles.some((n) => phoneDigits.includes(n))) score = 3;
+          else if (qAlnum.length >= 4 && codeAlnum && codeAlnum.includes(qAlnum)) score = 4;
+          return { p, score };
+        })
+        .filter((x) => x.score >= 0)
+        .sort((a, b) => (a.score - b.score) || a.p.name.localeCompare(b.p.name))
+        .slice(0, 20);
+      return {
+        shopName: account.shopName,
+        currency: account.currency,
+        matches: scored.map(({ p }) => ({
+          partyId: p.id,
+          name: p.name,
+          phone: p.phone,
+          balance: balance.get(p.id) ?? 0,
+          entries: entries
+            .filter((e) => e.partyId === p.id)
+            .slice(0, 50)
+            .map((e) => ({ direction: e.direction, amount: e.amount, detail: e.detail, date: e.date })),
+        })),
+      };
     },
   }),
 

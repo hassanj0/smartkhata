@@ -1,6 +1,7 @@
-/* Entry point: load .env (if present) and normalise DB env aliases
-   BEFORE importing the app, because the schema picks MySQL vs SQLite
-   from the environment at import time. */
+/* Bundled to app.mjs and loaded by server.js (CommonJS, require()-able
+   for Hostinger's Express preset). Load .env (if present) and normalise
+   DB env aliases BEFORE importing the app, because the schema picks
+   MySQL vs SQLite from the environment at import time. */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,5 +40,14 @@ if (process.env.DATABASE_URL && !process.env.DB_HOST) {
   } catch { /* ignore malformed DATABASE_URL */ }
 }
 
-const { start } = await import("./app");
-await start();
+/* No top-level await: this bundle (app.mjs) is loaded by the CommonJS
+   server.js entry, which Hostinger's Express preset require()s —
+   require() cannot load an ESM graph with top-level await
+   (ERR_REQUIRE_ASYNC_MODULE). Wrap startup in an async IIFE instead. */
+(async () => {
+  const { start } = await import("./app");
+  await start();
+})().catch((error) => {
+  console.error("[SmartKhata] failed to start:", error);
+  process.exit(1);
+});

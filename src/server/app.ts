@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 import { inArray } from "drizzle-orm";
 import { Actions } from "./actions";
 import { TABLE_SPECS, useMysql } from "./schema";
+import { PRIVACY_CONTACT_EMAIL, PRIVACY_SECTIONS, PRIVACY_UPDATED, PRIVACY_URL } from "./privacyContent";
+import { logoMark } from "./privacyLogo";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const publicDir = join(here, "public");
@@ -119,6 +121,12 @@ async function initDb(): Promise<any> {
         "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'accounts' AND COLUMN_NAME = ?", [col]);
       if (!(rows as unknown[]).length) await pool.query(`ALTER TABLE \`accounts\` ADD COLUMN \`${col}\` ${def}`);
     }
+    // Upgrade path: Daily Expense columns on cash_entries.
+    for (const [col, def] of [["expense_category", "VARCHAR(100) NOT NULL DEFAULT ''"], ["expense_title", "VARCHAR(255) NOT NULL DEFAULT ''"]] as const) {
+      const [rows] = await pool.query(
+        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cash_entries' AND COLUMN_NAME = ?", [col]);
+      if (!(rows as unknown[]).length) await pool.query(`ALTER TABLE \`cash_entries\` ADD COLUMN \`${col}\` ${def}`);
+    }
     return wrapMysqlDb(drizzle(pool));
   }
   // SQLite fallback: Node 22+ built-in node:sqlite via drizzle proxy.
@@ -138,6 +146,9 @@ async function initDb(): Promise<any> {
     const cols = (raw.prepare("PRAGMA table_info(accounts)").all() as { name: string }[]).map((r) => r.name);
     if (!cols.includes("google_sub")) raw.exec("ALTER TABLE accounts ADD COLUMN google_sub TEXT NOT NULL DEFAULT ''");
     if (!cols.includes("profile_complete")) raw.exec("ALTER TABLE accounts ADD COLUMN profile_complete INTEGER NOT NULL DEFAULT 1");
+    const cashCols = (raw.prepare("PRAGMA table_info(cash_entries)").all() as { name: string }[]).map((r) => r.name);
+    if (!cashCols.includes("expense_category")) raw.exec("ALTER TABLE cash_entries ADD COLUMN expense_category TEXT NOT NULL DEFAULT ''");
+    if (!cashCols.includes("expense_title")) raw.exec("ALTER TABLE cash_entries ADD COLUMN expense_title TEXT NOT NULL DEFAULT ''");
   }
   const { drizzle } = await import("drizzle-orm/sqlite-proxy");
   return drizzle(async (sql: string, params: any[], method: string) => {
@@ -241,6 +252,73 @@ function sendJson(res: any, status: number, body: unknown) {
   res.end(payload);
 }
 
+
+/* ---------- public Privacy Policy page (/privacy) ----------
+   Play Console needs a public privacy-policy URL that opens without
+   login. Served as self-contained HTML (no JS, no account) from the
+   same content as the in-app page; /privacy-policy redirects here. */
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function linkify(text: string): string {
+  return escapeHtml(text)
+    .replaceAll(PRIVACY_CONTACT_EMAIL, `<a href="mailto:${PRIVACY_CONTACT_EMAIL}">${PRIVACY_CONTACT_EMAIL}</a>`)
+    .replaceAll(PRIVACY_URL, `<a href="${PRIVACY_URL}">${PRIVACY_URL}</a>`);
+}
+function privacyHtml(): string {
+  const sections = PRIVACY_SECTIONS.map((section) => {
+    const paragraphs = (section.paragraphs ?? []).map((text) => `<p>${linkify(text)}</p>`).join("");
+    const bullets = section.bullets?.length
+      ? `<ul>${section.bullets.map((text) => `<li>${linkify(text)}</li>`).join("")}</ul>` : "";
+    return `<section><h2>${escapeHtml(section.heading)}</h2>${paragraphs}${bullets}</section>`;
+  }).join("\n");
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="SmartKhata Privacy Policy — what data the SmartKhata khata and invoice app collects, how it is used, and how to request deletion.">
+<title>SmartKhata Privacy Policy</title>
+<style>
+  :root{color-scheme:light dark;--bg:#f7f8f4;--surface:#ffffff;--text:#14201a;--dim:#43534a;--border:#dce5dc;--accent:#0b6b3a}
+  @media (prefers-color-scheme:dark){:root{--bg:#0d1510;--surface:#16211a;--text:#eef4ee;--dim:#b7c8bc;--border:#2a3d2f;--accent:#2fae66}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif;line-height:1.65}
+  main{max-width:760px;margin:0 auto;padding:16px 16px 48px}
+  .back{display:inline-block;margin:4px 0 12px;color:var(--accent);font-weight:700;text-decoration:none}
+  .band{background:radial-gradient(circle at 88% 8%,rgba(242,179,61,.38),transparent 42%),linear-gradient(135deg,#0e7a43,#0b6b3a 52%,#064e2a);color:#fff;border-radius:28px;padding:28px 20px;text-align:center;box-shadow:0 10px 24px rgba(6,78,42,.25)}
+  .band img{width:84px;height:84px;object-fit:contain;background:#fff;border-radius:22px;padding:6px;box-shadow:0 0 0 2px rgba(242,179,61,.9)}
+  .band h1{margin:14px 0 4px;font-size:28px;line-height:1.2}
+  .band p{margin:2px 0;color:rgba(255,255,255,.92)}
+  .band a{color:#fff;font-weight:700;text-decoration-color:#f2b33d;text-decoration-thickness:2px;text-underline-offset:3px}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:28px;padding:8px 22px 18px;margin-top:16px}
+  h2{font-size:19px;margin:24px 0 6px}
+  p,li{color:var(--dim)}
+  p{margin:6px 0}
+  ul{margin:6px 0;padding-left:22px}
+  li{margin:5px 0}
+  a{color:var(--accent)}
+  footer{text-align:center;color:var(--dim);font-size:13px;margin-top:18px}
+</style>
+</head>
+<body>
+<main>
+  <a class="back" href="/">&larr; SmartKhata</a>
+  <div class="band">
+    <img src="${logoMark}" alt="SmartKhata logo">
+    <h1>Privacy Policy</h1>
+    <p>SmartKhata — Last updated: ${PRIVACY_UPDATED}</p>
+    <p><a href="mailto:${PRIVACY_CONTACT_EMAIL}">${PRIVACY_CONTACT_EMAIL}</a></p>
+  </div>
+  <div class="card">
+${sections}
+  </div>
+  <footer>SmartKhata — khata, invoice and AI assistant in one app.</footer>
+</main>
+</body>
+</html>`;
+}
+
 export async function start() {
   const db = await initDb();
   const ctx = {
@@ -256,8 +334,19 @@ export async function start() {
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
 
+      // Public privacy policy (Play Console URL) — no login required.
+      if ((req.method === "GET" || req.method === "HEAD") && (url.pathname === "/privacy" || url.pathname === "/privacy/")) {
+        const bytes = Buffer.from(privacyHtml(), "utf8");
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Length": bytes.length, "Cache-Control": "public, max-age=300" });
+        return res.end(req.method === "HEAD" ? undefined : bytes);
+      }
+      if ((req.method === "GET" || req.method === "HEAD") && (url.pathname === "/privacy-policy" || url.pathname === "/privacy-policy/" || url.pathname === "/privacy.html")) {
+        res.writeHead(301, { Location: "/privacy" });
+        return res.end();
+      }
+
       if (url.pathname === "/health") {
-        return sendJson(res, 200, { ok: true, app: "SmartKhata", database: useMysql ? "mysql" : "sqlite" });
+        return sendJson(res, 200, { ok: true, app: "SmartKhata", version: "v2026.12.11", database: useMysql ? "mysql" : "sqlite" });
       }
 
       if (req.method === "POST" && (url.pathname === "/actions" || url.pathname === "/api/actions")) {

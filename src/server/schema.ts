@@ -35,6 +35,12 @@ export const TABLE_SPECS = {
     ["id", "id", "id"], ["accountId", "account_id", "int"], ["token", "token", "varchar:255"],
     ["createdAt", "created_at", "ts"],
   ]],
+  passwordResets: ["password_resets", [
+    ["id", "id", "id"], ["accountId", "account_id", "int", 0],
+    ["email", "email", "varchar:255"], ["codeHash", "code_hash", "varchar:255", ""],
+    ["expiresAt", "expires_at", "ts"], ["attempts", "attempts", "int", 0],
+    ["usedAt", "used_at", "tsNull"], ["createdAt", "created_at", "ts"],
+  ]],
   parties: ["parties", [
     ["id", "id", "id"], ["accountId", "account_id", "int"], ["shopId", "shop_id", "int", 0],
     ["shareCode", "share_code", "varchar:100", ""], ["name", "name", "varchar:255"],
@@ -74,7 +80,10 @@ export const TABLE_SPECS = {
   cashEntries: ["cash_entries", [
     ["id", "id", "id"], ["accountId", "account_id", "int"], ["shopId", "shop_id", "int", 0],
     ["direction", "direction", "varchar:20"], ["amount", "amount", "real"],
-    ["detail", "detail", "varchar:1000", ""], ["date", "date", "varchar:20"],
+    ["detail", "detail", "varchar:1000", ""],
+    ["expenseCategory", "expense_category", "varchar:100", ""],
+    ["expenseTitle", "expense_title", "varchar:255", ""],
+    ["date", "date", "varchar:20"],
     ["createdAt", "created_at", "ts"],
   ]],
   staffMembers: ["staff_members", [
@@ -176,6 +185,7 @@ const tables = useMysql
 
 export const accounts = tables.accounts;
 export const sessions = tables.sessions;
+export const passwordResets = tables.passwordResets;
 export const parties = tables.parties;
 export const khataEntries = tables.khataEntries;
 export const invoices = tables.invoices;
