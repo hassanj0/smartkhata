@@ -1,8 +1,16 @@
 /* Rebuild the prebuilt bundles in this package (developer only).
    Needs Bun + devDependencies installed. Hostinger does NOT need this:
-   the ZIP already contains public/ + server.js ready to run. */
+   the ZIP already contains public/ + server.js + app.mjs ready to run.
+
+   Server layout (do not change): server.js is a plain CommonJS entry
+   (copied from src/server/server.cjs) because Hostinger's Express
+   preset loads the entry with require(), which cannot load an ESM
+   graph with top-level await (ERR_REQUIRE_ASYNC_MODULE). The real
+   server bundle is ESM with .mjs extensions (app.mjs + chunk-*.mjs),
+   loaded from server.js via dynamic import(). package.json therefore
+   stays "type": "commonjs". */
 import tailwind from "bun-plugin-tailwind";
-import { rm } from "node:fs/promises";
+import { copyFile, readdir, rm } from "node:fs/promises";
 
 await rm("public/assets", { recursive: true, force: true });
 
@@ -44,10 +52,17 @@ await Bun.write(
 `,
 );
 
+// Remove stale server bundles (old chunk-*.js ESM layout included).
+for (const name of await readdir(".")) {
+  if (name === "app.mjs" || /^chunk-.*\.(js|mjs)$/.test(name)) {
+    await rm(name, { force: true });
+  }
+}
+
 const server = await Bun.build({
   entrypoints: ["src/server/entry.ts"],
   outdir: ".",
-  naming: "server.js",
+  naming: { entry: "app.mjs", chunk: "chunk-[hash].mjs" },
   splitting: true,
   target: "node",
   format: "esm",
@@ -57,4 +72,7 @@ if (!server.success) {
   for (const log of server.logs) console.error(log);
   process.exit(1);
 }
-console.log("Built public/ and server.js");
+
+// CommonJS entry that Hostinger can require() (see header comment).
+await copyFile("src/server/server.cjs", "server.js");
+console.log("Built public/, app.mjs (+ chunk-*.mjs) and server.js");

@@ -1,44 +1,18 @@
-// src/server/entry.ts
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-var here = dirname(fileURLToPath(import.meta.url));
-for (const candidate of [join(process.cwd(), ".env"), join(here, ".env")]) {
-  if (!existsSync(candidate))
-    continue;
-  for (const line of readFileSync(candidate, "utf8").split(/\r?\n/)) {
-    const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
-    if (!match)
-      continue;
-    const [, key, raw] = match;
-    if (process.env[key] !== undefined)
-      continue;
-    process.env[key] = raw.replace(/^["']|["']$/g, "");
-  }
-  break;
-}
-var aliases = {
-  MYSQL_HOST: "DB_HOST",
-  MYSQL_PORT: "DB_PORT",
-  MYSQL_DATABASE: "DB_NAME",
-  MYSQL_USER: "DB_USER",
-  MYSQL_PASSWORD: "DB_PASSWORD"
-};
-for (const [from, to] of Object.entries(aliases)) {
-  if (!process.env[to] && process.env[from])
-    process.env[to] = process.env[from];
-}
-if (process.env.DATABASE_URL && !process.env.DB_HOST) {
-  try {
-    const url = new URL(process.env.DATABASE_URL);
-    if (url.protocol.startsWith("mysql")) {
-      process.env.DB_HOST = url.hostname;
-      process.env.DB_PORT = url.port || "3306";
-      process.env.DB_NAME = url.pathname.replace(/^\//, "");
-      process.env.DB_USER = decodeURIComponent(url.username);
-      process.env.DB_PASSWORD = decodeURIComponent(url.password);
-    }
-  } catch {}
-}
-var { start } = await import("./chunk-c0nbhase.js");
-await start();
+"use strict";
+/* SmartKhata entry point for Hostinger (and any Node host).
+ *
+ * This file is plain CommonJS on purpose: Hostinger's Express preset
+ * loads the entry file with require(), and require() cannot load an
+ * ES module graph that contains top-level await
+ * (ERR_REQUIRE_ASYNC_MODULE). So server.js must stay require()-able:
+ * no import/export syntax and no top-level await here.
+ *
+ * The real server is the prebuilt ES module bundle app.mjs (with its
+ * chunk-*.mjs files). Dynamic import() loads it from CommonJS on
+ * Node 20 and 22; app.mjs loads .env / DB settings first, then starts
+ * listening on process.env.PORT. Do not delete app.mjs / chunk-*.mjs.
+ */
+import("./app.mjs").catch((error) => {
+  console.error("[SmartKhata] failed to start:", error);
+  process.exit(1);
+});

@@ -2,11 +2,14 @@
 
 Ye wohi SmartKhata app hai (khata, invoice, customer system, 28 units + custom
 unit, bilkul free — No registration fee • No monthly subscription,
-sab features sab users ke liye khule, WhatsApp par PDF share, Logo 1, aur Gmail se
-"Continue with Google" signup/login). Koi Try Demo
+sab features sab users ke liye khule, WhatsApp par PDF share, Logo 1, Forgot Password (email code) + welcome email, aur Gmail se
+"Continue with Google" signup/login). Login ke baad Customer Balance View mein
+customer ka **naam likh kar** (ya number/code) balance dekh sakte ho — baghair
+login ke sirf customer code chalta hai. **Daily Expense** (roz ka kharcha)
+date-wise add hota hai aur Cash Out mein aik hi dafa count hota hai. Koi Try Demo
 nahi, koi POS nahi.
 
-ZIP ke andar app pehle se bani hui hai (`public/` + `server.cjs` + `app.mjs` + `chunk-*.mjs`). Hostinger par
+ZIP ke andar app pehle se bani hui hai (`public/` + `server.cjs`). Hostinger par
 sirf upload + settings karni hain, code build nahi karna.
 
 > **Zaroori baat:** Ye nayi hosting par fresh database se shuru hogi. Muse
@@ -40,7 +43,7 @@ sirf upload + settings karni hain, code build nahi karna.
 4. **Upload ZIP** choose karke `SmartKhata-Hostinger-Deploy.zip` upload karo.
 5. **Node.js version:** 20 ya 22 select karo (22 best hai).
 6. Settings mein ye rakho:
-   - **Start command / Entry file:** `server.cjs` (ya `npm start`) — Hostinger `server.js` ko `require()` se load karta hai aur wo top-level await ki wajah se fail hota hai (ERR_REQUIRE_ASYNC_MODULE / 503), is liye entry `server.cjs` hai jo `app.mjs` ko load karta hai.
+   - **Start command / Entry file:** `server.cjs` (ya `npm start`) — Hostinger entry `server.cjs` hai, `server.js` nahi
    - **Build command:** khali chhoro — app prebuilt hai. Agar lazmi mange to
      `npm run build` likh do, wo sirf message print karta hai.
    - **Output / root folder:** khali / default (ZIP ki root hi app hai).
@@ -59,6 +62,9 @@ Web App ki settings mein **Environment Variables** mein ye dalo
 | `DB_PASSWORD` | tumhara database password |
 | `GEMINI_API_KEY` | (optional) apni Gemini API key — ya app ke andar owner Profile se save kar lo, dono mein se ek hi kaafi hai |
 | `GOOGLE_CLIENT_ID` | (optional) Google login ke liye OAuth Client ID — Step 7 dekho; ya app ke andar owner Profile se save kar lo |
+| `BREVO_API_KEY` | (optional) Forgot Password + welcome email ke liye Brevo API key — Step 8 dekho; ya app ke andar owner Profile se save kar lo |
+| `EMAIL_FROM` | (optional) Verified sender, maslan `SmartKhata <no-reply@tumhara-domain.com>` |
+| `RESEND_API_KEY` | (optional) Brevo ki jagah Resend use karna ho to uski API key |
 
 `PORT` dalne ki zaroorat nahi — Hostinger khud deta hai, app
 `process.env.PORT` par sunti hai.
@@ -70,16 +76,21 @@ Web App ki settings mein **Environment Variables** mein ye dalo
    ban jayengi — alag se SQL chalane ki zaroorat nahi.
 2. Browser mein apna domain kholo. SmartKhata login screen aani chahiye,
    upar "No registration fee • No monthly subscription" likha hoga.
+   **Nayi file confirm karne ke liye login screen ke sab se neeche
+   `SmartKhata v2026.12.11` likha ana chahiye** — agar ye na aye to purani
+   file chal rahi hai, ZIP dobara upload karke Deploy dabao. Login tab par
+   **Forgot password?** bhi nazar ana chahiye.
 3. Check karna ho to `https://tumhara-domain/health` kholo —
-   `{"ok":true,"app":"SmartKhata","database":"mysql"}` ana chahiye.
+   `{"ok":true,"app":"SmartKhata","version":"v2026.12.11","database":"mysql"}`
+   ana chahiye.
 
 ## Step 5 — SSL (https) on karo
 
 1. hPanel mein **Security → SSL** par jao.
 2. Apne domain/subdomain ke liye free SSL certificate install karo aur
    **Force HTTPS** on kar do.
-3. HTTPS zaroori hai taake login safe rahe aur WhatsApp PDF links sahi
-   khulen.
+3. HTTPS zaroori hai taake login safe rahe aur WhatsApp par PDF file
+   direct share ho (file share sirf https par chalta hai).
 
 ## Step 6 — Pehla account (owner) banao
 
@@ -149,6 +160,40 @@ zaroorat nahi, aur apna Google password kisi ko mat do.**
 
 ---
 
+## Step 8 — Email on karo (Forgot Password code + welcome email) — Brevo
+
+Password bhoolne par user ko email par 6-digit code jata hai, aur naye
+signup par welcome email. Is ke liye **Brevo** (free: roz 300 email)
+lagana hai. Jab tak ye na lagao, Forgot Password par setup note ayega
+aur koi email nahi jayegi — baaki app bilkul chalti rahegi.
+
+1. **brevo.com** par free account banao (apne Gmail se).
+2. Brevo mein **Senders & IP** mein apna sender email/domain verify
+   karo (domain hai to domain verify karna best hai; warna apna email
+   sender ke tor par verify kar lo).
+3. Brevo mein **SMTP & API → API Keys → Generate a new API key** se
+   API key banao aur copy kar lo.
+4. Key app mein dalo — dono mein se **ek** tareeqa:
+   - **App ke andar (asaan):** owner account se login karke
+     **Profile → Owner: Email** mein provider **Brevo** rakho, sender
+     email (jo Brevo mein verify kiya) aur API key paste karke
+     **Save Email Settings** dabao. Phir **Send test email to me**
+     dabakar check kar lo ke email aati hai.
+   - **Hosting par:** hPanel Web App ke Environment Variables mein
+     `BREVO_API_KEY` = tumhari key aur `EMAIL_FROM` =
+     `SmartKhata <no-reply@tumhara-domain.com>` dal kar Restart karo.
+5. **API key kisi ko mat bhejo, chat mein bhi nahi** — seedha app ya
+   hPanel mein dalo. Key app mein kabhi show nahi hoti.
+
+Code 15 minute valid hota hai, ek dafa use hota hai, aur password
+change hote hi sab purane login session band ho jate hain. Google se
+signup wale user Continue with Google se bhi aa sakte hain, ya isi
+code se password set kar sakte hain. (Resend bhi supported hai:
+provider Resend choose karke uski key dal do, ya `RESEND_API_KEY`
+variable use karo.)
+
+---
+
 ## Roz ka khayal / backup
 
 - **Database backup:** hPanel → Databases → phpMyAdmin ya Backups se
@@ -157,8 +202,8 @@ zaroorat nahi, aur apna Google password kisi ko mat do.**
   `data/` folder mein save hoti hain. Redeploy/zip dobara upload karte
   waqt `data/` folder delete na karo, warna photos/PDF links khatam ho
   jayenge. (Khata/invoice ka asal data MySQL mein rehta hai.)
-- `server.cjs` ke saath wali `chunk-*.mjs` files delete mat karo — server
-  unhi se chalta hai.
+- `server.cjs` ke saath wali `app.mjs` + `chunk-*.mjs` files delete mat
+  karo — server unhi se chalta hai.
 - App update karna ho to nayi ZIP upload karke redeploy karo; database aur
   `data/` folder waisa hi rahega, users ka data nahi urega.
 
@@ -167,6 +212,11 @@ zaroorat nahi, aur apna Google password kisi ko mat do.**
 - **App start nahi hoti / 503:** Web App ke logs dekho. Aam wajah ghalat
   `DB_NAME`/`DB_USER`/`DB_PASSWORD` hoti hai. Values dobara check karke
   Restart karo.
+- **`ERR_REQUIRE_ASYNC_MODULE` error:** Ye purani ZIP ka masla tha
+  (entry file ES module thi, Hostinger usay `require()` se load karta
+  hai). Is ZIP mein fix hai — `server.cjs` (aur `server.js`) CommonJS hai. Nayi ZIP dobara
+  upload karke redeploy/Restart karo, environment variables wohi rakho,
+  database/data delete nahi hoga.
 - **`/health` mein `"database":"sqlite"` araha hai:** Matlab DB wale
   environment variables nahi mile. Step 3 dobara check karo (naam bilkul
   wohi hon: `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`).
@@ -175,18 +225,36 @@ zaroorat nahi, aur apna Google password kisi ko mat do.**
 - **Google button par setup note / origin error:** Step 7 dobara check
   karo — Client ID save hai, Authorized JavaScript origins mein bilkul
   wohi `https://domain` hai jis par app khulti hai, aur SSL on hai.
+- **Forgot Password code nahi aa raha:** Step 8 check karo — Brevo key
+  save hai, sender Brevo mein verified hai, aur Profile → Owner: Email
+  se test email aati hai. User ko spam folder bhi check karne ko kaho.
 - **AI jawab nahi de raha:** Gemini key save hai ya nahi check karo
   (Profile → Owner: Gemini API Key, ya `GEMINI_API_KEY` variable).
   Bina key ke baaki poori app chalti hai, sirf AI setup wala message deta
   hai.
 - **WhatsApp PDF:** Invoice/khata se "Share on WhatsApp" dabane par PDF
-  direct share hota hai; agar phone file-share na de to customer ki chat
-  mein sirf PDF ka link jata hai (koi words nahi), jo https par khulta
-  hai. Is liye SSL on hona zaroori hai.
+  FILE direct share hoti hai (link nahi, koi words nahi) — share sheet
+  mein WhatsApp choose karo, PDF attach ho kar jayegi. Sirf wohi
+  phone/browser jo file share bilkul support nahi karta, wahan fallback
+  ke tor par customer ki chat mein PDF ka link jata hai. Is liye SSL
+  (https) on hona zaroori hai.
+
+## Privacy Policy page (Play Console ke liye)
+
+- Public page: **`https://sheikhsalthub.com/privacy`** — bina login
+  khulta hai, yehi link Play Console > Policy > App content >
+  Privacy policy mein dalna hai.
+- `https://sheikhsalthub.com/privacy-policy` bhi wahi page kholta hai
+  (redirect).
+- Deploy ke baad browser mein link khol kar check kar lo ke page
+  nazar aa raha hai. App ke andar bhi login/signup ke neeche aur
+  Profile mein Privacy Policy ka link hai.
 
 ## Package ke andar kya hai
 
-- `server.cjs` + `app.mjs` + `chunk-*.mjs` — Node server (PORT environment se leta hai)
+- `server.cjs` (CommonJS entry, Hostinger Express preset ke `require()`
+  ke liye) + `app.mjs` + `chunk-*.mjs` — Node server (PORT environment
+  se leta hai)
 - `public/` — bani hui app (Logo 1 ke saath)
 - `package.json` — `npm start` = `node server.cjs`, sirf `mysql2` dependency
 - `.env.example` — environment variables ki misaal (asal values hPanel mein)
