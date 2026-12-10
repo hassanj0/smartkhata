@@ -11,8 +11,11 @@
  * chunk-*.mjs files). Dynamic import() loads it from CommonJS on
  * Node 20 and 22; app.mjs loads .env / DB settings first, then starts
  * listening on process.env.PORT. Do not delete app.mjs / chunk-*.mjs.
+ *
+ * NOTE: this copy lives in src/server/, so it imports ../../app.mjs,
+ * while the root server.cjs imports ./app.mjs.
  */
-import("./app.mjs").catch((error) => {
+import("../../app.mjs").catch((error) => {
   console.error("[SmartKhata] failed to start:", error);
   process.exit(1);
 });
