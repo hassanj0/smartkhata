@@ -157,8 +157,8 @@ zaroorat nahi, aur apna Google password kisi ko mat do.**
   `data/` folder mein save hoti hain. Redeploy/zip dobara upload karte
   waqt `data/` folder delete na karo, warna photos/PDF links khatam ho
   jayenge. (Khata/invoice ka asal data MySQL mein rehta hai.)
-- `server.js` ke saath wali `app.mjs` + `chunk-*.mjs` files delete mat
-  karo — server unhi se chalta hai.
+- `server.js` ke saath wali `chunk-*.js` files delete mat karo — server
+  unhi se chalta hai.
 - App update karna ho to nayi ZIP upload karke redeploy karo; database aur
   `data/` folder waisa hi rahega, users ka data nahi urega.
 
@@ -167,11 +167,6 @@ zaroorat nahi, aur apna Google password kisi ko mat do.**
 - **App start nahi hoti / 503:** Web App ke logs dekho. Aam wajah ghalat
   `DB_NAME`/`DB_USER`/`DB_PASSWORD` hoti hai. Values dobara check karke
   Restart karo.
-- **`ERR_REQUIRE_ASYNC_MODULE` error:** Ye purani ZIP ka masla tha
-  (entry file ES module thi, Hostinger usay `require()` se load karta
-  hai). Is ZIP mein fix hai — `server.js` CommonJS hai. Nayi ZIP dobara
-  upload karke redeploy/Restart karo, environment variables wohi rakho,
-  database/data delete nahi hoga.
 - **`/health` mein `"database":"sqlite"` araha hai:** Matlab DB wale
   environment variables nahi mile. Step 3 dobara check karo (naam bilkul
   wohi hon: `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`).
@@ -191,9 +186,7 @@ zaroorat nahi, aur apna Google password kisi ko mat do.**
 
 ## Package ke andar kya hai
 
-- `server.js` (CommonJS entry, Hostinger Express preset ke `require()`
-  ke liye) + `app.mjs` + `chunk-*.mjs` — Node server (PORT environment
-  se leta hai)
+- `server.js` + `chunk-*.js` — Node server (PORT environment se leta hai)
 - `public/` — bani hui app (Logo 1 ke saath)
 - `package.json` — `npm start` = `node server.js`, sirf `mysql2` dependency
 - `.env.example` — environment variables ki misaal (asal values hPanel mein)
