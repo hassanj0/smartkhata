@@ -43,7 +43,7 @@ sirf upload + settings karni hain, code build nahi karna.
 4. **Upload ZIP** choose karke `SmartKhata-Hostinger-Deploy.zip` upload karo.
 5. **Node.js version:** 20 ya 22 select karo (22 best hai).
 6. Settings mein ye rakho:
-   - **Start command / Entry file:** `server.cjs` (ya `npm start`) — Hostinger entry `server.cjs` hai, `server.js` nahi
+   - **Start command / Entry file:** `server.cjs` (ya `npm start`)
    - **Build command:** khali chhoro — app prebuilt hai. Agar lazmi mange to
      `npm run build` likh do, wo sirf message print karta hai.
    - **Output / root folder:** khali / default (ZIP ki root hi app hai).
@@ -77,11 +77,11 @@ Web App ki settings mein **Environment Variables** mein ye dalo
 2. Browser mein apna domain kholo. SmartKhata login screen aani chahiye,
    upar "No registration fee • No monthly subscription" likha hoga.
    **Nayi file confirm karne ke liye login screen ke sab se neeche
-   `SmartKhata v2026.12.11` likha ana chahiye** — agar ye na aye to purani
+   `SmartKhata v2026.12.14` likha ana chahiye** — agar ye na aye to purani
    file chal rahi hai, ZIP dobara upload karke Deploy dabao. Login tab par
    **Forgot password?** bhi nazar ana chahiye.
 3. Check karna ho to `https://tumhara-domain/health` kholo —
-   `{"ok":true,"app":"SmartKhata","version":"v2026.12.11","database":"mysql"}`
+   `{"ok":true,"app":"SmartKhata","version":"v2026.12.14","database":"mysql"}`
    ana chahiye.
 
 ## Step 5 — SSL (https) on karo
@@ -241,10 +241,10 @@ variable use karo.)
 
 ## Privacy Policy page (Play Console ke liye)
 
-- Public page: **`https://sheikhsalthub.com/privacy`** — bina login
+- Public page: **`https://smartkhata.site/privacy`** — bina login
   khulta hai, yehi link Play Console > Policy > App content >
   Privacy policy mein dalna hai.
-- `https://sheikhsalthub.com/privacy-policy` bhi wahi page kholta hai
+- `https://smartkhata.site/privacy-policy` bhi wahi page kholta hai
   (redirect).
 - Deploy ke baad browser mein link khol kar check kar lo ke page
   nazar aa raha hai. App ke andar bhi login/signup ke neeche aur

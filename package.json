@@ -2,7 +2,7 @@
   "dependencies": {
     "mysql2": "^3.14.0"
   },
-  "description": "SmartKhata \u2014 digital khata and invoice app for shopkeepers, wholesalers, traders and manufacturers.",
+  "description": "SmartKhata — digital khata and invoice app for shopkeepers, wholesalers, traders and manufacturers.",
   "devDependencies": {
     "@tanstack/react-query": "5.100.10",
     "@types/react": "19.2.14",
@@ -29,5 +29,5 @@
     "start": "node server.cjs"
   },
   "type": "commonjs",
-  "version": "2026.12.11"
+  "version": "2026.12.14"
 }
