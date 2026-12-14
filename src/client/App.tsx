@@ -995,7 +995,7 @@ function GoogleSignInButton({ onCredential, busy }: { onCredential: (credential:
 
 
 /* ------------------------- Privacy Policy (public) -------------------------
-   Same content as https://sheikhsalthub.com/privacy (Play Console URL),
+   Same content as https://smartkhata.site/privacy (Play Console URL),
    readable without login: direct /privacy route, login/signup footer
    link and Profile link all open this page. */
 function isPrivacyRoute(): boolean {
@@ -1044,7 +1044,7 @@ function PrivacyPage({ onClose }: { onClose: () => void }) {
 
 /* Visible build marker: lets the owner confirm a fresh deploy is live
    (login footer). Bump this date on every hosting redeploy. */
-export const APP_VERSION = "v2026.12.14";
+export const APP_VERSION = "v2026.12.15";
 
 function PrivacyFooterLink({ onShowPrivacy }: { onShowPrivacy: () => void }) {
   const { t } = useApp();

@@ -1,11 +1,12 @@
 /* SmartKhata Privacy Policy — single source of truth.
    Shown in-app (login/signup footer + Profile), served publicly at
-   https://sheikhsalthub.com/privacy by the standalone server, and
-   copied into the Play Store pack. Keep all three in sync. */
+    https://smartkhata.site/privacy by the standalone server, shown in
+   the SmartKhata Android app, and copied into the Play Store pack.
+   Keep all copies in sync. */
 
 export const PRIVACY_CONTACT_EMAIL = "sheikhmohsan20@gmail.com";
-export const PRIVACY_UPDATED = "10 December 2026";
-export const PRIVACY_URL = "https://sheikhsalthub.com/privacy";
+export const PRIVACY_UPDATED = "15 December 2026";
+export const PRIVACY_URL = "https://smartkhata.site/privacy";
 
 export type PrivacySection = {
   heading: string;
@@ -17,13 +18,13 @@ export const PRIVACY_SECTIONS: PrivacySection[] = [
   {
     heading: "Roman Urdu summary (short mein)",
     paragraphs: [
-      "SmartKhata aap ka khata aur invoice data sirf aap ke apne account mein rakhta hai — doosra user aap ka data nahi dekh sakta. Hum aap ka data bechte nahi hain aur ads ke liye istemal nahi karte. Google se login, AI (Gemini), email (Brevo) aur WhatsApp share sirf tab hota hai jab aap khud woh feature istemal karein. Account ya data delete karwana ho to neeche diye gaye email par likh dein.",
+      "SmartKhata aap ka khata aur invoice data sirf aap ke apne account mein rakhta hai — doosra user aap ka data nahi dekh sakta. Hum aap ka data bechte nahi hain aur ads ke liye istemal nahi karte. Google se login, AI (Gemini), email (Brevo) aur WhatsApp share sirf tab hota hai jab aap khud woh feature istemal karein. Account ya data delete karwana ho to neeche diye gaye email par likh dein. Ye policy SmartKhata website aur Android app dono par lagu hai — dono me wahi account aur wahi data khulta hai.",
     ],
   },
   {
     heading: "1. Who we are",
     paragraphs: [
-      `SmartKhata is a digital khata (ledger) and invoicing app for shopkeepers, wholesalers, traders and manufacturers. This policy explains what data SmartKhata collects, why, and the choices you have. For any privacy question or request, contact us at ${PRIVACY_CONTACT_EMAIL}.`,
+      `SmartKhata is a digital khata (ledger) and invoicing app for shopkeepers, wholesalers, traders and manufacturers. This policy explains what data SmartKhata collects, why, and the choices you have. It covers the SmartKhata website at smartkhata.site and the SmartKhata Android app; both open the same account and the same data. For any privacy question or request, contact us at ${PRIVACY_CONTACT_EMAIL}.`,
     ],
   },
   {
@@ -92,7 +93,7 @@ export const PRIVACY_SECTIONS: PrivacySection[] = [
     heading: "11. Data retention and deletion",
     paragraphs: [
       "Your data stays in your account until you delete it or ask us to delete your account. You can delete customers, entries and invoices in the app (Recycle Bin items can be permanently deleted) and edit your profile details anytime in Profile.",
-      `To request deletion of your account and all its data, email us at ${PRIVACY_CONTACT_EMAIL} from your account email address. We will verify the request and delete the account and its data within 30 days.`,
+      `To request deletion of your account and all its data, email us at ${PRIVACY_CONTACT_EMAIL} from your account email address. We will verify the request and delete the account and its data within 30 days. Deleting the Android app from your phone does not delete your account or its data — to delete the account itself, email us as above.`,
     ],
   },
   {
