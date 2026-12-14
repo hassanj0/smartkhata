@@ -2,12 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim, fileToBase64 } from "./shim";
 import {
 ArrowDownLeft, ArrowLeft, ArrowUpRight, BarChart3, Barcode, BookOpenText, Bot,
-Building2, Calculator, Camera, Check, ChevronDown, ChevronRight, ContactRound, Copy, Delete, Download, FileText, Gauge, HandCoins, Home, Landmark,
+Building2, Calculator, Camera, Check, ChevronDown, ChevronRight, ContactRound, Copy, Delete, Download, Eye, EyeOff, FileText, Gauge, HandCoins, Home, Landmark,
 Languages, Laptop, Mail, LayoutDashboard, Lock, LogOut, MessageCircle, Mic, MonitorSmartphone, Moon, Package, Palette, Pencil, Plus, Printer, QrCode, ReceiptText, RefreshCw,
 RotateCcw, Search, Send, Settings, Share2, ShieldCheck, Smartphone, Sparkles, Star, Store, Sun, Trash2, Undo2, UserRound,
 Users, Wallet, Wifi, WifiOff, X, Zap,
 } from "lucide-react";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { actionFields } from "./shim";
 import type { Actions } from "../server/actions";
@@ -15,7 +15,7 @@ import { api, type ApiResponse } from "./api";
 import { LANGUAGES, fill, isLang, langMeta, translate, type DictKey, type ExtraKey, type Lang } from "./i18n";
 import QRCode from "qrcode";
 import { logoFull, logoMark } from "./logoAssets";
-import { PRIVACY_CONTACT_EMAIL, PRIVACY_SECTIONS, PRIVACY_UPDATED } from "./privacyContent";
+import { PRIVACY_SECTIONS, PRIVACY_UPDATED, PRIVACY_URL } from "./privacyContent";
 import { assertPdfBlob, blobToBase64, buildInvoicePdf, buildKhataPdf, clickDownloadLink, createPdfFile, downloadBlob, pdfFileShareUnsupportedReason, sharePdfFile } from "./pdfShare";
 
 const FIELDS = actionFields<typeof Actions>();
@@ -311,6 +311,24 @@ function Splash({ error, onRetry, onLogout }: { error?: boolean; onRetry?: () =>
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (<label className="block"><span className={labelCls}>{label}</span>{children}</label>);
+}
+
+/* Password / PIN field with a show-hide eye button. The eye is a real
+   button inside the field; preventDefault stops the surrounding
+   <label> from forwarding the tap to the input instead. */
+function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+  const { t } = useApp();
+  const [show, setShow] = useState(false);
+  return (
+    <span className="relative block min-w-0 flex-1">
+      <input {...props} type={show ? "text" : "password"} className={`${props.className ?? inputCls} pe-14`} />
+      <button type="button" aria-label={show ? t("hidePassword") : t("showPassword")} aria-pressed={show}
+        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setShow((v) => !v); }}
+        className="absolute end-1.5 top-1/2 flex h-10 w-11 -translate-y-1/2 items-center justify-center rounded-xl text-[var(--dim)]">
+        {show ? <EyeOff size={20} /> : <Eye size={20} />}
+      </button>
+    </span>
+  );
 }
 function ErrorNote({ text }: { text: string | null }) {
   if (!text) return null;
@@ -903,7 +921,7 @@ function CustomerBalanceSearch({ token }: { token: string }) {
   );
 }
 
-/* Continue with Google (Gmail). Uses Google Identity Services with
+/* Continue with Google. Uses Google Identity Services with
    the owner's OAuth Client ID from the server (getGoogleConfig).
    When no Client ID is configured yet, a clear setup note shows
    instead of a broken button; email/password keeps working. */
@@ -995,9 +1013,10 @@ function GoogleSignInButton({ onCredential, busy }: { onCredential: (credential:
 
 
 /* ------------------------- Privacy Policy (public) -------------------------
-   Same content as https://smartkhata.site/privacy (Play Console URL),
-   readable without login: direct /privacy route, login/signup footer
-   link and Profile link all open this page. */
+   English only, no personal email address. Same content as
+   https://smartkhata.site/privacy (Play Console URL), readable without
+   login: direct /privacy route, login/signup footer link and Profile
+   link all open this page. */
 function isPrivacyRoute(): boolean {
   if (typeof window === "undefined") return false;
   return /\/(privacy|privacy-policy)\/?$/.test(window.location.pathname)
@@ -1005,9 +1024,8 @@ function isPrivacyRoute(): boolean {
 }
 
 function PrivacyPage({ onClose }: { onClose: () => void }) {
-  const { t } = useApp();
   return (
-    <div className="mx-auto w-full max-w-2xl px-4 pb-12 pt-4">
+    <div className="mx-auto w-full max-w-2xl px-4 pb-12 pt-4" dir="ltr" lang="en">
       <button type="button" onClick={onClose} className="mb-3 flex items-center gap-1.5 font-semibold text-[var(--accent)]">
         <ArrowLeft size={18} className="rtl:rotate-180" /> SmartKhata
       </button>
@@ -1015,11 +1033,9 @@ function PrivacyPage({ onClose }: { onClose: () => void }) {
         <div aria-hidden className="absolute -right-8 -top-10 h-36 w-36 rounded-full bg-white/10" />
         <div className="relative">
           <BrandMark size={72} className="mx-auto" />
-          <h1 className="font-display mt-3 text-2xl font-extrabold text-white">{t("privacyPolicy")}</h1>
-          <p className="mt-1 text-sm text-white/90">SmartKhata — {t("privacyLastUpdated")}: {PRIVACY_UPDATED}</p>
-          <p className="mt-1 text-sm text-white/90">
-            <a href={`mailto:${PRIVACY_CONTACT_EMAIL}`} className="font-semibold text-white underline decoration-[var(--brand-gold)] decoration-2 underline-offset-2">{PRIVACY_CONTACT_EMAIL}</a>
-          </p>
+          <h1 className="font-display mt-3 text-2xl font-extrabold text-white">Privacy Policy</h1>
+          <p className="mt-1 text-sm text-white/90">SmartKhata — Last updated: {PRIVACY_UPDATED}</p>
+          <p className="mt-1 text-sm text-white/90" dir="ltr">{PRIVACY_URL}</p>
         </div>
       </div>
       <div className="mt-4 space-y-5 rounded-[1.75rem] bg-[var(--surface)] p-5 shadow-sm ring-1 ring-[var(--border)]">
@@ -1037,7 +1053,7 @@ function PrivacyPage({ onClose }: { onClose: () => void }) {
           </section>
         ))}
       </div>
-      <p className="mt-4 text-center text-xs text-[var(--dim)]">{t("footer")}</p>
+      <p className="mt-4 text-center text-xs text-[var(--dim)]">SmartKhata — khata, invoice and AI assistant in one app.</p>
     </div>
   );
 }
@@ -1189,7 +1205,7 @@ function AuthScreen({ onToken, appTheme, setAppTheme, onShowPrivacy }: { onToken
           {forgotStep === 2 && (
             <>
               <Field label={t("resetCode")}><input {...FIELDS.resetPassword.code} aria-label={t("resetCode")} className={inputCls} type="text" inputMode="numeric" autoComplete="one-time-code" dir="ltr" value={resetCode} onChange={(e) => setResetCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="123456" required /></Field>
-              <Field label={t("newPassword")}><input {...FIELDS.resetPassword.newPassword} aria-label={t("newPassword")} className={inputCls} type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder={t("newPassword")} required /></Field>
+              <Field label={t("newPassword")}><PasswordInput {...FIELDS.resetPassword.newPassword} aria-label={t("newPassword")} className={inputCls} autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder={t("newPassword")} required /></Field>
             </>
           )}
           {notice && <p role="status" className="rounded-xl bg-[var(--green-bg)] px-3 py-2.5 text-sm font-medium text-[var(--text)]">{notice}</p>}
@@ -1236,7 +1252,7 @@ function AuthScreen({ onToken, appTheme, setAppTheme, onShowPrivacy }: { onToken
               </Field>
             </>
           )}
-          <Field label={t("password")}><input {...FIELDS.signup.password} aria-label={t("password")} className={inputCls} type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} value={form.password} onChange={(e) => set("password")(e.target.value)} placeholder={t("password")} required /></Field>
+          <Field label={t("password")}><PasswordInput {...FIELDS.signup.password} aria-label={t("password")} className={inputCls} autoComplete={mode === "signup" ? "new-password" : "current-password"} value={form.password} onChange={(e) => set("password")(e.target.value)} placeholder={t("password")} required /></Field>
           {mode === "login" && (
             <button type="button" onClick={() => { setMode("forgot"); setError(null); setNotice(null); setForgotStep(1); }}
               className="-mt-2 text-sm font-semibold text-[var(--accent)]">{t("forgotPassword")}</button>
@@ -4564,7 +4580,7 @@ function StaffAccess({ token, nav, staff, setStaff }: { token: string; nav: Nav;
         <div className={`${cardCls} space-y-3`}>
           <p className="font-semibold text-[var(--text)]">{t("staffPin")}</p>
           <div className="flex gap-2">
-            <input {...FIELDS.verifyStaffPin.pin} aria-label={t("staffPin")} className={inputCls} type="password" inputMode="numeric" value={enterPin} onChange={(e) => setEnterPin(e.target.value)} placeholder={t("staffPin")} />
+            <PasswordInput {...FIELDS.verifyStaffPin.pin} aria-label={t("staffPin")} className={inputCls} inputMode="numeric" value={enterPin} onChange={(e) => setEnterPin(e.target.value)} placeholder={t("staffPin")} />
             <button type="button" disabled={verify.isPending || enterPin.length < 4} onClick={() => verify.mutate()} className="shrink-0 rounded-xl bg-[var(--accent)] px-4 font-semibold text-[var(--accent-ink)] disabled:opacity-50">{t("loginBtn")}</button>
           </div>
         </div>
@@ -4585,7 +4601,7 @@ function StaffAccess({ token, nav, staff, setStaff }: { token: string; nav: Nav;
         <Sheet title={t("staffAccess")} onClose={() => setAdding(false)}>
           <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (!name.trim() || pin.length < 4) { setError(t("nameRequired")); return; } create.mutate(); }}>
             <Field label={t("name")}><input {...FIELDS.createStaffAccess.name} aria-label={t("name")} className={inputCls} value={name} onChange={(e) => setName(e.target.value)} required placeholder={t("name")} /></Field>
-            <Field label={t("staffPin")}><input {...FIELDS.createStaffAccess.pin} aria-label={t("staffPin")} className={inputCls} type="password" inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value)} placeholder={t("staffPin")} required /></Field>
+            <Field label={t("staffPin")}><PasswordInput {...FIELDS.createStaffAccess.pin} aria-label={t("staffPin")} className={inputCls} inputMode="numeric" value={pin} onChange={(e) => setPin(e.target.value)} placeholder={t("staffPin")} required /></Field>
             <div>
               <p className="mb-2 text-sm font-semibold text-[var(--text)]">{t("permissions")}</p>
               <div className="grid grid-cols-2 gap-2">
@@ -5457,8 +5473,8 @@ function Profile({ token, account, onLogout, appTheme, setAppTheme, onShowGuide,
           pinMut.mutate(pinForm.pin);
         }}>
           <div className="grid grid-cols-2 gap-3">
-            <Field label={t("newPin")}><input {...FIELDS.setAppPin.pin} aria-label={t("newPin")} className={inputCls} type="password" inputMode="numeric" autoComplete="off" value={pinForm.pin} onChange={(e) => setPinForm({ ...pinForm, pin: e.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder={t("newPin")} /></Field>
-            <Field label={t("confirmPin")}><input aria-label={t("confirmPin")} className={inputCls} type="password" inputMode="numeric" autoComplete="off" value={pinForm.confirm} onChange={(e) => setPinForm({ ...pinForm, confirm: e.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder={t("confirmPin")} /></Field>
+            <Field label={t("newPin")}><PasswordInput {...FIELDS.setAppPin.pin} aria-label={t("newPin")} className={inputCls} inputMode="numeric" autoComplete="off" value={pinForm.pin} onChange={(e) => setPinForm({ ...pinForm, pin: e.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder={t("newPin")} /></Field>
+            <Field label={t("confirmPin")}><PasswordInput aria-label={t("confirmPin")} className={inputCls} inputMode="numeric" autoComplete="off" value={pinForm.confirm} onChange={(e) => setPinForm({ ...pinForm, confirm: e.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder={t("confirmPin")} /></Field>
           </div>
           {pinMsg && <p className="text-sm font-medium text-[var(--accent)]">{pinMsg}</p>}
           <button type="submit" className={primaryBtn} disabled={pinMut.isPending}>{pinMut.isPending ? t("saving") : account.hasAppPin ? t("changePin") : t("setPin")}</button>
@@ -5481,7 +5497,7 @@ function Profile({ token, account, onLogout, appTheme, setAppTheme, onShowGuide,
             if (!geminiKey.trim()) { setKeyError(t("keyNotSaved")); return; }
             saveKey.mutate();
           }}>
-            <input {...FIELDS.setOwnerGeminiKey.key} aria-label={t("ownerGeminiKey")} className={inputCls} type="password" autoComplete="off" value={geminiKey} onChange={(e) => { setGeminiKey(e.target.value); setKeyError(null); }} placeholder={t("ownerGeminiKey")} />
+            <PasswordInput {...FIELDS.setOwnerGeminiKey.key} aria-label={t("ownerGeminiKey")} className={inputCls} autoComplete="off" value={geminiKey} onChange={(e) => { setGeminiKey(e.target.value); setKeyError(null); }} placeholder={t("ownerGeminiKey")} />
             <ErrorNote text={keyError} />
             <button type="submit" className={primaryBtn} disabled={saveKey.isPending}>{saveKey.isPending ? t("saving") : t("saveKey")}</button>
           </form>
@@ -5529,7 +5545,7 @@ function Profile({ token, account, onLogout, appTheme, setAppTheme, onShowGuide,
               </select>
             </Field>
             <Field label={t("emailFrom")}><input {...FIELDS.setOwnerEmailConfig.from} aria-label={t("emailFrom")} className={inputCls} type="text" autoComplete="off" dir="ltr" value={emailFrom} onChange={(e) => { setEmailFrom(e.target.value); setEmailError(null); }} placeholder="SmartKhata <no-reply@yourdomain.com>" /></Field>
-            <Field label={t("emailApiKey")}><input {...FIELDS.setOwnerEmailConfig.apiKey} aria-label={t("emailApiKey")} className={inputCls} type="password" autoComplete="off" value={emailApiKey} onChange={(e) => { setEmailApiKey(e.target.value); setEmailError(null); }} placeholder={t("emailApiKey")} /></Field>
+            <Field label={t("emailApiKey")}><PasswordInput {...FIELDS.setOwnerEmailConfig.apiKey} aria-label={t("emailApiKey")} className={inputCls} autoComplete="off" value={emailApiKey} onChange={(e) => { setEmailApiKey(e.target.value); setEmailError(null); }} placeholder={t("emailApiKey")} /></Field>
             <ErrorNote text={emailError} />
             {emailNotice && <p role="status" className="rounded-xl bg-[var(--green-bg)] px-3 py-2.5 text-sm font-medium text-[var(--text)]">{emailNotice}</p>}
             <button type="submit" className={primaryBtn} disabled={saveEmail.isPending}>{saveEmail.isPending ? t("saving") : t("saveEmail")}</button>
@@ -5665,6 +5681,7 @@ function PinLock({ token, account, onUnlock, onLogout }: {
 }) {
   const { t } = useApp();
   const [pin, setPin] = useState("");
+  const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const verify = useMutation({
     mutationFn: (value: string) => api.verifyAppPin({ token, pin: value }),
@@ -5685,10 +5702,17 @@ function PinLock({ token, account, onUnlock, onLogout }: {
       <BrandWordmark className="brand-wordmark-ink mt-4 text-lg" />
       <h1 className="font-display mt-1 flex items-center gap-2 text-2xl font-extrabold text-[var(--text)]"><Lock size={20} className="text-[var(--dim)]" /> {account.shopName}</h1>
       <p className="mt-1 text-[var(--dim)]">{t("enterPin")}</p>
-      <div className="mt-5 flex gap-3" aria-label={t("enterPin")}>
-        {[0, 1, 2, 3].map((i) => (
+      <div className="mt-5 flex items-center gap-3" aria-label={t("enterPin")}>
+        {[0, 1, 2, 3].map((i) => showPin ? (
+          <span key={i} className="flex h-9 w-7 items-center justify-center rounded-lg font-display text-xl font-extrabold text-[var(--text)] ring-2 ring-[var(--border)]">{pin[i] ?? ""}</span>
+        ) : (
           <span key={i} className={`h-4 w-4 rounded-full ring-2 ${pin.length > i ? "bg-[var(--accent)] ring-[var(--accent)]" : "bg-transparent ring-[var(--border)]"}`} />
         ))}
+        <button type="button" aria-label={showPin ? t("hidePassword") : t("showPassword")} aria-pressed={showPin}
+          onClick={() => setShowPin((v) => !v)}
+          className="flex h-10 w-11 items-center justify-center rounded-xl text-[var(--dim)] ring-1 ring-[var(--border)]">
+          {showPin ? <EyeOff size={20} /> : <Eye size={20} />}
+        </button>
       </div>
       <div className="mt-3 min-h-6"><ErrorNote text={error} /></div>
       <div className="mt-2 grid w-full max-w-xs grid-cols-3 gap-2.5">
