@@ -137,7 +137,7 @@ zaroorat nahi, aur apna Google password kisi ko mat do.**
      `.apps.googleusercontent.com` par khatam hota hai — copy kar lo.
 5. Client ID app mein dalo — dono mein se **ek** tareeqa:
    - **App ke andar (asaan):** owner account se login karke
-     **Profile → Owner: Google Login (Gmail)** mein Client ID paste
+     **Profile → Owner: Google Login** mein Client ID paste
      karke **Save Client ID** dabao.
    - **Hosting par:** hPanel Web App ke Environment Variables mein
      `GOOGLE_CLIENT_ID` = tumhara Client ID dal kar Restart karo.
@@ -246,6 +246,10 @@ variable use karo.)
   Privacy policy mein dalna hai.
 - `https://smartkhata.site/privacy-policy` bhi wahi page kholta hai
   (redirect).
+- Policy sirf **English** mein hai aur is mein **koi personal email
+  nahi hai** — rabta Google Play store listing par diye gaye developer
+  contact details se hota hai. Wahi policy is ZIP mein
+  `PRIVACY-POLICY.md` mein bhi hai.
 - Deploy ke baad browser mein link khol kar check kar lo ke page
   nazar aa raha hai. App ke andar bhi login/signup ke neeche aur
   Profile mein Privacy Policy ka link hai.
