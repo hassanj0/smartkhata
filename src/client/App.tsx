@@ -8,6 +8,7 @@ RotateCcw, Search, Send, Settings, Share2, ShieldCheck, Smartphone, Sparkles, St
 Users, Wallet, Wifi, WifiOff, X, Zap,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { actionFields } from "./shim";
 import type { Actions } from "../server/actions";
 import { api, type ApiResponse } from "./api";
@@ -35,11 +36,11 @@ const QUEUE_KEY = "smartkhata-offline-queue";
 const CACHE_KEY = "smartkhata-query-cache";
 
 const APP_THEMES = [
-  { value: "hara", labelKey: "themeGreen" as TKey, swatch: "#0b6b3a" },
-  { value: "royal", labelKey: "themeRoyal" as TKey, swatch: "#1d4ed8" },
-  { value: "sunset", labelKey: "themeSunset" as TKey, swatch: "#c2410c" },
-  { value: "gulabi", labelKey: "themeRose" as TKey, swatch: "#be185d" },
-  { value: "sunehra", labelKey: "themeGold" as TKey, swatch: "#b45309" },
+  { value: "hara", labelKey: "themeGreen" as TKey, swatch: "linear-gradient(135deg,#12834c,#064e2a 62%,#f2b33d 135%)" },
+  { value: "royal", labelKey: "themeRoyal" as TKey, swatch: "linear-gradient(135deg,#3b82f6,#1e3a8a 70%,#f2b33d 140%)" },
+  { value: "sunset", labelKey: "themeSunset" as TKey, swatch: "linear-gradient(135deg,#fb923c,#9a3412 72%,#f2b33d 140%)" },
+  { value: "gulabi", labelKey: "themeRose" as TKey, swatch: "linear-gradient(135deg,#f472b6,#9d174d 72%,#f2b33d 145%)" },
+  { value: "sunehra", labelKey: "themeGold" as TKey, swatch: "linear-gradient(135deg,#f7c948,#b45309 68%,#064e2a 145%)" },
 ] as const;
 type AppTheme = (typeof APP_THEMES)[number]["value"];
 
@@ -250,11 +251,11 @@ function errMsg(e: unknown, fallback = "Something went wrong, please try again."
   return e instanceof Error ? e.message : fallback;
 }
 
-const inputCls = "w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-[var(--text)] outline-none focus:border-[var(--accent)]";
-const labelCls = "mb-1 block text-sm font-medium text-[var(--dim)]";
-const primaryBtn = "flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 font-semibold text-[var(--accent-ink)] disabled:opacity-50";
-const ghostBtn = "flex items-center justify-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 font-medium text-[var(--text)] disabled:opacity-50";
-const cardCls = "rounded-3xl bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]";
+const inputCls = "sk-input w-full rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-3.5 py-3 text-[var(--text)] outline-none focus:border-[var(--accent)]";
+const labelCls = "mb-1.5 block text-sm font-semibold text-[var(--dim)]";
+const primaryBtn = "btn-primary font-display flex w-full items-center justify-center gap-2 rounded-2xl bg-[var(--accent)] px-4 py-3.5 font-extrabold tracking-tight text-[var(--accent-ink)] disabled:opacity-50";
+const ghostBtn = "sk-ghost flex items-center justify-center gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-2.5 font-semibold text-[var(--text)] disabled:opacity-50";
+const cardCls = "sk-card rounded-[1.75rem] bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]";
 
 /* Logo 1 (owner's final choice) — the actual chosen logo image:
    emerald open ledger/khata book on an emerald shield, gold coin, gold
@@ -458,18 +459,52 @@ function ThemePicker({ value, onChange }: { value: AppTheme; onChange: (t: AppTh
   );
 }
 
-function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+/* Bottom sheet, always portalled to the app root. Pickers that live
+   inside a <label> or <form> (the invoice/stock unit picker, the
+   calculator next to an amount field) must never render their sheet
+   in place: on a real phone the label forwards the tap to its own
+   control, so choosing a unit re-opened the sheet and the user was
+   stuck with no way forward. The portal keeps the theme/dark/RTL
+   tokens (they sit on #smartkhata-root) while escaping the label.
+   An optional footer stays pinned below the scrolling content, so a
+   big OK button is always visible and tappable. */
+function Sheet({ title, onClose, children, footer }: { title: string; onClose: () => void; children: ReactNode; footer?: ReactNode }) {
+  const { t } = useApp();
+  if (typeof document === "undefined") return null;
+  const host = document.getElementById("smartkhata-root") ?? document.body;
+  return createPortal(
+    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 sm:items-center" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="flex max-h-[92dvh] w-full max-w-lg flex-col rounded-t-3xl bg-[var(--bg)] pb-safe sm:rounded-3xl">
+        <div className="flex shrink-0 items-center justify-between px-5 pb-4 pt-5">
+          <h2 className="font-display text-lg font-bold text-[var(--text)]">{title}</h2>
+          <button type="button" aria-label={t("close")} onClick={onClose} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--surface-alt)] text-[var(--text)]"><X size={20} /></button>
+        </div>
+        <div className="min-h-0 overflow-y-auto px-5">
+          {children}
+          <div aria-hidden className="h-5" />
+        </div>
+        {footer && (
+          <div className="shrink-0 border-t border-[var(--border)] bg-[var(--bg)] px-5 pb-5 pt-3">
+            {footer}
+          </div>
+        )}
+      </div>
+    </div>,
+    host,
+  );
+}
+
+/* Pinned Cancel + big OK row for picker sheets: select, then OK. */
+function OkFooter({ onCancel, onOk, okLabel, okDisabled = false }: {
+  onCancel: () => void; onOk: () => void; okLabel: string; okDisabled?: boolean;
+}) {
   const { t } = useApp();
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 sm:items-center">
-      <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-[var(--bg)] p-5 pb-safe sm:rounded-3xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-display text-lg font-bold text-[var(--text)]">{title}</h2>
-          <button type="button" aria-label={t("close")} onClick={onClose} className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--surface-alt)] text-[var(--text)]"><X size={20} /></button>
-        </div>
-        {children}
-        <div aria-hidden className="h-5" />
-      </div>
+    <div className="flex items-stretch gap-2.5">
+      <button type="button" onClick={onCancel} className={`${ghostBtn} shrink-0 px-5 py-3.5`}>{t("cancelWord")}</button>
+      <button type="button" onClick={onOk} disabled={okDisabled} className={`${primaryBtn} min-w-0 flex-1 text-base`}>
+        <Check size={20} className="shrink-0" /> <span className="min-w-0 truncate">{okLabel}</span>
+      </button>
     </div>
   );
 }
@@ -484,6 +519,9 @@ function UnitPicker({ token, value, onChange, ariaLabel }: {
   const { t, lang } = useApp();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  // Tapped-but-not-confirmed unit; the big OK button applies it and
+  // moves forward (owner: "unit select krta ho tu ok ka button nhi h").
+  const [pending, setPending] = useState(value);
   const [search, setSearch] = useState("");
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
@@ -511,7 +549,13 @@ function UnitPicker({ token, value, onChange, ariaLabel }: {
     !needle || nameText.toLowerCase().includes(needle) || codeText.toLowerCase().includes(needle) || extra.toLowerCase().includes(needle);
   const shownBuiltin = UNITS.filter((u) => matches(u.name, u.code, `${t(u.labelKey)} ${u.value}`));
   const shownCustom = custom.filter((u) => matches(u.name, u.code));
-  const pick = (unit: string) => { onChange(unit); setOpen(false); setSearch(""); setError(null); };
+  const close = () => { setOpen(false); setSearch(""); setError(null); setAdding(false); };
+  const confirm = () => { onChange(pending); close(); };
+  const pendingDef = UNITS.find((u) => u.value === pending);
+  const pendingCustom = custom.find((u) => u.value === pending);
+  const pendingLabel = pendingDef
+    ? unitChipLabel(t, lang, pendingDef)
+    : pendingCustom ? `${pendingCustom.name} (${pendingCustom.code})` : pending;
   const submitNew = () => {
     const n = name.trim();
     if (!n) { setError(t("unitNameReq")); return; }
@@ -534,14 +578,18 @@ function UnitPicker({ token, value, onChange, ariaLabel }: {
   return (
     <>
       <button type="button" aria-label={ariaLabel} aria-haspopup="dialog"
-        onClick={() => { setOpen(true); setError(null); }}
+        onClick={() => { setPending(value); setOpen(true); setError(null); }}
         className={`${inputCls} flex items-center justify-between gap-1 text-start`}>
         <span className="min-w-0 truncate">{currentLabel}</span>
         <ChevronDown size={16} className="shrink-0 text-[var(--dim)]" />
       </button>
       {open && (
-        <Sheet title={t("selectUnit")} onClose={() => setOpen(false)}>
+        <Sheet title={t("selectUnit")} onClose={close}
+          footer={adding ? undefined : (
+            <OkFooter onCancel={close} onOk={confirm} okLabel={`${t("okWord")} — ${pendingLabel}`} />
+          )}>
           <div className="space-y-4">
+            {!adding && <p className="-mt-1 text-sm font-medium text-[var(--dim)]">{t("pickThenOk")}</p>}
             <div className="flex items-center gap-2">
               <div className="relative min-w-0 flex-1">
                 <Search size={18} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-[var(--dim)]" />
@@ -580,9 +628,9 @@ function UnitPicker({ token, value, onChange, ariaLabel }: {
                 <h3 className="mb-2 font-display text-sm font-extrabold text-[var(--amber)]">{t("myUnits")}</h3>
                 <div className="grid grid-cols-3 gap-2">
                   {shownCustom.map((u) => (
-                    <button key={u.id} type="button" aria-label={`${t("unitWord")} ${u.name} (${u.code})`} aria-pressed={value === u.value}
-                      onClick={() => pick(u.value)} className={chipCls(value === u.value, true)}>
-                      {u.name} ({u.code})
+                    <button key={u.id} type="button" aria-label={`${t("unitWord")} ${u.name} (${u.code})`} aria-pressed={pending === u.value}
+                      onClick={() => setPending(u.value)} className={chipCls(pending === u.value, true)}>
+                      {pending === u.value && <Check size={15} className="me-1 shrink-0" />}{u.name} ({u.code})
                     </button>
                   ))}
                 </div>
@@ -592,9 +640,9 @@ function UnitPicker({ token, value, onChange, ariaLabel }: {
               {shownCustom.length > 0 && <h3 className="mb-2 font-display text-sm font-extrabold text-[var(--text)]">{t("allUnits")}</h3>}
               <div className="grid grid-cols-3 gap-2">
                 {shownBuiltin.map((u) => (
-                  <button key={u.value} type="button" aria-label={`${t("unitWord")} ${unitChipLabel(t, lang, u)}`} aria-pressed={value === u.value}
-                    onClick={() => pick(u.value)} className={chipCls(value === u.value)}>
-                    {unitChipLabel(t, lang, u)}
+                  <button key={u.value} type="button" aria-label={`${t("unitWord")} ${unitChipLabel(t, lang, u)}`} aria-pressed={pending === u.value}
+                    onClick={() => setPending(u.value)} className={chipCls(pending === u.value)}>
+                    {pending === u.value && <Check size={15} className="me-1 shrink-0" />}{unitChipLabel(t, lang, u)}
                   </button>
                 ))}
               </div>
@@ -693,7 +741,14 @@ function CalculatorSheet({ onClose, onUse }: { onClose: () => void; onUse?: (val
     setExpr((e) => (e.length < 40 ? e + k : e));
   };
   return (
-    <Sheet title={t("calculator")} onClose={onClose}>
+    <Sheet title={t("calculator")} onClose={onClose}
+      footer={onUse ? (
+        <OkFooter onCancel={onClose} okDisabled={result === null || result < 0}
+          okLabel={result !== null && result >= 0 ? `${t("okWord")} — ${t("useAmount")} (${result.toLocaleString("en-IN")})` : `${t("okWord")} — ${t("useAmount")}`}
+          onOk={() => { if (result !== null) { onUse(String(result)); onClose(); } }} />
+      ) : (
+        <button type="button" onClick={onClose} className={`${primaryBtn} text-base`}><Check size={20} /> {t("okWord")}</button>
+      )}>
       <div className="rounded-2xl bg-[var(--surface)] p-4 text-end ring-1 ring-[var(--border)]">
         <p className="min-h-7 break-all text-lg text-[var(--dim)]">{expr || "0"}</p>
         <p className="font-display text-3xl font-extrabold tabular-nums text-[var(--text)]">{result !== null ? result.toLocaleString("en-IN") : "—"}</p>
@@ -704,11 +759,7 @@ function CalculatorSheet({ onClose, onUse }: { onClose: () => void; onUse?: (val
             className={`rounded-2xl py-3.5 text-lg font-bold ${k === "=" ? "bg-[var(--accent)] text-[var(--accent-ink)]" : "bg-[var(--surface)] text-[var(--text)] ring-1 ring-[var(--border)]"}`}>{k}</button>
         ))}
         <button type="button" aria-label={t("deleteBtn")} onClick={() => setExpr((e) => e.slice(0, -1))}
-          className="col-span-2 flex items-center justify-center gap-1 rounded-2xl bg-[var(--surface)] py-3.5 font-bold text-[var(--red)] ring-1 ring-[var(--border)]"><Delete size={20} /></button>
-        {onUse && (
-          <button type="button" disabled={result === null || result < 0} onClick={() => { if (result !== null) { onUse(String(result)); onClose(); } }}
-            className="col-span-2 rounded-2xl bg-[var(--accent)] py-3.5 font-bold text-[var(--accent-ink)] disabled:opacity-50">{t("useAmount")}</button>
-        )}
+          className="col-span-4 flex items-center justify-center gap-1 rounded-2xl bg-[var(--surface)] py-3.5 font-bold text-[var(--red)] ring-1 ring-[var(--border)]"><Delete size={20} /></button>
       </div>
     </Sheet>
   );
@@ -993,7 +1044,7 @@ function PrivacyPage({ onClose }: { onClose: () => void }) {
 
 /* Visible build marker: lets the owner confirm a fresh deploy is live
    (login footer). Bump this date on every hosting redeploy. */
-export const APP_VERSION = "v2026.12.11";
+export const APP_VERSION = "v2026.12.14";
 
 function PrivacyFooterLink({ onShowPrivacy }: { onShowPrivacy: () => void }) {
   const { t } = useApp();
@@ -1098,23 +1149,23 @@ function AuthScreen({ onToken, appTheme, setAppTheme, onShowPrivacy }: { onToken
           { icon: <Sparkles size={22} />, label: t("aiAssistant") },
           { icon: <MessageCircle size={22} />, label: t("whatsapp") },
         ].map((f) => (
-          <div key={f.label} className="rounded-2xl bg-[var(--surface)] px-1 py-3 shadow-sm ring-1 ring-[var(--border)]">
-            <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--green-bg)] text-[var(--accent)]">{f.icon}</span>
+          <div key={f.label} className="sk-tile rounded-3xl bg-[var(--surface)] px-1 py-3.5 ring-1 ring-[var(--border)]">
+            <span className="sk-tile-icon mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--green-bg)] text-[var(--accent)]">{f.icon}</span>
             <span className="mt-1 block text-xs font-semibold text-[var(--text)]">{f.label}</span>
           </div>
         ))}
       </section>
       <p className="mt-3 text-center text-xs text-[var(--dim)]">{t("unitsNote")}</p>
 
-      <div className="mt-4 space-y-3 rounded-[1.75rem] bg-[var(--surface)] p-4 shadow-sm ring-1 ring-[var(--border)]">
+      <div className="sk-card mt-4 space-y-3 rounded-[1.75rem] bg-[var(--surface)] p-4 ring-1 ring-[var(--border)]">
         <LanguagePicker />
         <ThemePicker value={appTheme} onChange={setAppTheme} />
       </div>
 
-      <div className="mt-5 grid grid-cols-3 gap-1 rounded-2xl bg-[var(--surface-alt)] p-1">
+      <div className="sk-card mt-5 grid grid-cols-3 gap-1 rounded-3xl bg-[var(--surface-alt)] p-1.5 ring-1 ring-[var(--border)]">
         {([["signup", t("signup")], ["login", t("login")], ["customer", t("customerView")]] as const).map(([m, label]) => (
           <button key={m} type="button" onClick={() => { setMode(m); setError(null); setNotice(null); }}
-            className={`rounded-xl px-1 py-2.5 text-sm font-semibold ${(mode === m || (mode === "forgot" && m === "login")) ? "bg-[var(--surface)] text-[var(--text)] shadow-sm" : "text-[var(--dim)]"}`}>{label}</button>
+            className={`font-display rounded-xl px-1 py-2.5 text-sm font-bold ${(mode === m || (mode === "forgot" && m === "login")) ? "sk-tab-active" : "text-[var(--dim)]"}`}>{label}</button>
         ))}
       </div>
 
@@ -1123,7 +1174,7 @@ function AuthScreen({ onToken, appTheme, setAppTheme, onShowPrivacy }: { onToken
       )}
 
       {mode === "forgot" ? (
-        <form noValidate className="mt-5 space-y-4 rounded-[1.75rem] bg-[var(--surface)] p-5 shadow-sm ring-1 ring-[var(--border)]"
+        <form noValidate className="sk-card mt-5 space-y-4 rounded-[1.75rem] bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]"
           onSubmit={(e) => {
             e.preventDefault();
             if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) { showError(t("emailInvalid")); return; }
@@ -1155,12 +1206,12 @@ function AuthScreen({ onToken, appTheme, setAppTheme, onShowPrivacy }: { onToken
             className="w-full text-center text-sm font-semibold text-[var(--dim)]">{t("backToLogin")}</button>
         </form>
       ) : mode === "customer" ? (
-        <div className="mt-5 rounded-[1.75rem] bg-[var(--surface)] p-5 shadow-sm ring-1 ring-[var(--border)]">
+        <div className="sk-card mt-5 rounded-[1.75rem] bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
           <h2 className="font-display mb-3 font-bold text-[var(--text)]">{t("customerView")}</h2>
           <CustomerCodeView />
         </div>
       ) : (
-        <form noValidate className="mt-5 space-y-4 rounded-[1.75rem] bg-[var(--surface)] p-5 shadow-sm ring-1 ring-[var(--border)]"
+        <form noValidate className="sk-card mt-5 space-y-4 rounded-[1.75rem] bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]"
           onSubmit={(e) => { e.preventDefault(); const problem = validate(); if (problem) { showError(problem); return; } setError(null); if (mode === "signup") signup.mutate(); else login.mutate(); }}>
           <GoogleSignInButton busy={google.isPending} onCredential={(credential) => { setError(null); google.mutate(credential); }} />
           <div className="flex items-center gap-3" aria-hidden="true">
@@ -1261,6 +1312,7 @@ function QuickEntrySheet({ token, direction, onClose, goParty }: {
                   <span className="block text-xs text-[var(--dim)]">{t(p.kind)}</span>
                 </span>
                 <span className={`font-bold tabular-nums ${p.balance > 0 ? "text-[var(--amber)]" : p.balance < 0 ? "text-[var(--red)]" : "text-[var(--dim)]"}`}>{money(Math.abs(p.balance))}</span>
+                <ChevronRight size={16} className="shrink-0 text-[var(--dim)] rtl:rotate-180" />
               </button>
             ))}
           </div>
@@ -1395,12 +1447,12 @@ function Dashboard({ token, account, goParty, nav, goInvoice, quickInvoice }: {
 
       <section aria-label={t("quickActions")} className="grid grid-cols-4 gap-2.5">
         <button type="button" onClick={() => setQuickDir("diya")}
-          className="rounded-3xl bg-[var(--amber-bg)] px-2 py-4 text-center ring-2 ring-[var(--amber)]">
+          className="sk-quick rounded-3xl bg-[var(--amber-bg)] px-2 py-4 text-center ring-2 ring-[var(--amber)]">
           <ArrowUpRight size={28} className="mx-auto text-[var(--amber)]" />
           <span className="mt-1 block font-display text-sm font-extrabold leading-tight text-[var(--amber)]">{t("quickGive")}</span>
         </button>
         <button type="button" onClick={() => setQuickDir("liya")}
-          className="rounded-3xl bg-[var(--green-bg)] px-2 py-4 text-center ring-2 ring-[var(--accent)]">
+          className="sk-quick rounded-3xl bg-[var(--green-bg)] px-2 py-4 text-center ring-2 ring-[var(--accent)]">
           <ArrowDownLeft size={28} className="mx-auto text-[var(--accent)]" />
           <span className="mt-1 block font-display text-sm font-extrabold leading-tight text-[var(--accent)]">{t("quickReceive")}</span>
         </button>
@@ -1419,11 +1471,11 @@ function Dashboard({ token, account, goParty, nav, goInvoice, quickInvoice }: {
 
       <section aria-label={t("addCustomer")} className="grid grid-cols-2 gap-2.5">
         <button type="button" onClick={() => setAddingKind("customer")}
-          className="flex items-center justify-center gap-2 rounded-3xl bg-[var(--accent)] px-3 py-3.5 font-display font-extrabold text-[var(--accent-ink)] shadow-md">
+          className="btn-primary flex items-center justify-center gap-2 rounded-3xl bg-[var(--accent)] px-3 py-3.5 font-display font-extrabold text-[var(--accent-ink)]">
           <Plus size={20} /> {t("addCustomer")}
         </button>
         <button type="button" onClick={() => setAddingKind("supplier")}
-          className="flex items-center justify-center gap-2 rounded-3xl bg-[var(--surface)] px-3 py-3.5 font-display font-extrabold text-[var(--accent)] ring-2 ring-[var(--accent)]">
+          className="sk-tile flex items-center justify-center gap-2 rounded-3xl bg-[var(--surface)] px-3 py-3.5 font-display font-extrabold text-[var(--accent)] ring-2 ring-[var(--accent)]">
           <Plus size={20} /> {t("addSupplier")}
         </button>
       </section>
@@ -1446,8 +1498,8 @@ function Dashboard({ token, account, goParty, nav, goInvoice, quickInvoice }: {
 
       <section aria-label={t("quickActions")} className="grid grid-cols-4 gap-2 text-center">
         {tiles.map((a) => (
-          <button key={a.label} type="button" onClick={a.onClick} className="relative rounded-2xl bg-[var(--surface)] px-1 py-3 shadow-sm ring-1 ring-[var(--border)]">
-            <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--green-bg)] text-[var(--accent)]">{a.icon}</span>
+          <button key={a.label} type="button" onClick={a.onClick} className="sk-tile relative rounded-3xl bg-[var(--surface)] px-1 py-3.5 ring-1 ring-[var(--border)]">
+            <span className="sk-tile-icon mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[var(--green-bg)] text-[var(--accent)]">{a.icon}</span>
             <span className="mt-1 block text-[11px] font-semibold leading-tight text-[var(--text)]">{a.label}</span>
           </button>
         ))}
@@ -1463,7 +1515,7 @@ function Dashboard({ token, account, goParty, nav, goInvoice, quickInvoice }: {
               <span className="font-display mt-1 block text-2xl font-extrabold tabular-nums">{mask(d.lena)}</span>
               <span className="text-xs opacity-80">{t("peopleOwe")}</span>
             </button>
-            <button type="button" onClick={() => nav("khata")} className="rounded-3xl bg-[var(--surface)] p-4 text-start ring-1 ring-[var(--border)]">
+            <button type="button" onClick={() => nav("khata")} className="sk-tile rounded-3xl bg-[var(--surface)] p-4 text-start ring-1 ring-[var(--border)]">
               <span className="flex items-center gap-1 text-sm font-medium text-[var(--red)]"><ArrowUpRight size={16} /> {t("toPay")}</span>
               <span className="font-display mt-1 block text-2xl font-extrabold tabular-nums text-[var(--text)]">{mask(d.dena)}</span>
               <span className="text-xs text-[var(--dim)]">{t("youOwe")}</span>
@@ -1485,7 +1537,7 @@ function Dashboard({ token, account, goParty, nav, goInvoice, quickInvoice }: {
                 { label: t("customersSuppliers"), value: `${d.customerCount} / ${d.supplierCount}`, onClick: () => nav("khata") },
                 { label: `${t("dues")} (${d.duesCount})`, value: `${d.overdueCount} ${t("overdue")}`, onClick: () => nav("more", "dues") },
               ].map((x) => (
-                <button key={x.label} type="button" onClick={x.onClick} className="rounded-2xl bg-[var(--surface)] px-3.5 py-3 text-start ring-1 ring-[var(--border)]">
+                <button key={x.label} type="button" onClick={x.onClick} className="sk-tile rounded-3xl bg-[var(--surface)] px-4 py-3.5 text-start ring-1 ring-[var(--border)]">
                   <span className="block text-xs font-medium text-[var(--dim)]">{x.label}</span>
                   <span className="font-display mt-0.5 block truncate text-lg font-extrabold tabular-nums text-[var(--text)]">{x.value}</span>
                 </button>
@@ -1545,7 +1597,7 @@ function Dashboard({ token, account, goParty, nav, goInvoice, quickInvoice }: {
 
           <section aria-label={t("financing")} className="space-y-3">
             <h2 className="font-display text-lg font-extrabold tracking-wide text-[var(--text)]">{t("financing")}</h2>
-            <button type="button" onClick={() => nav("more", "stockFinance")} className="flex w-full items-center gap-3.5 rounded-3xl bg-[var(--surface)] p-4 text-start ring-1 ring-[var(--border)]">
+            <button type="button" onClick={() => nav("more", "stockFinance")} className="sk-tile flex w-full items-center gap-3.5 rounded-3xl bg-[var(--surface)] p-4 text-start ring-1 ring-[var(--border)]">
               <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--green-bg)] text-[var(--accent)]"><HandCoins size={26} /></span>
               <span className="min-w-0 flex-1">
                 <span className="font-display flex flex-wrap items-center gap-2 font-extrabold text-[var(--text)]">{t("stockFinance")}</span>
@@ -1553,7 +1605,7 @@ function Dashboard({ token, account, goParty, nav, goInvoice, quickInvoice }: {
               </span>
               <ChevronRight size={20} className="shrink-0 text-[var(--accent)] rtl:rotate-180" />
             </button>
-            <button type="button" onClick={() => nav("more", "utilityFinance")} className="flex w-full items-center gap-3.5 rounded-3xl bg-[var(--surface)] p-4 text-start ring-1 ring-[var(--border)]">
+            <button type="button" onClick={() => nav("more", "utilityFinance")} className="sk-tile flex w-full items-center gap-3.5 rounded-3xl bg-[var(--surface)] p-4 text-start ring-1 ring-[var(--border)]">
               <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--amber-bg)] text-[var(--amber)]"><Zap size={26} /></span>
               <span className="min-w-0 flex-1">
                 <span className="font-display flex flex-wrap items-center gap-2 font-extrabold text-[var(--text)]">{t("utilityFinance")}</span>
@@ -2118,7 +2170,8 @@ function BarcodeScanner({ token, onClose, onCode }: { token: string; onClose: ()
   }, []);
 
   return (
-    <Sheet title={t("scanBarcode")} onClose={onClose}>
+    <Sheet title={t("scanBarcode")} onClose={onClose}
+      footer={<button type="button" onClick={onClose} className={`${ghostBtn} w-full py-3.5`}>{t("cancelWord")}</button>}>
       <div className="space-y-4">
         <video ref={videoRef} playsInline muted className="aspect-[4/3] w-full rounded-2xl bg-black object-cover" aria-label={t("scanBarcode")} />
         {msg && <p className="text-sm text-[var(--dim)]">{msg}</p>}
@@ -3549,8 +3602,8 @@ function InvoiceBuilder({ token, account, back, onCreated, mode = "invoice", pre
               <div className="grid grid-cols-3 gap-2">
                 <label className="block"><span className={labelCls}>{t("qty")}</span>
                   <input {...FIELDS.createInvoice.items.qty} aria-label={`${t("qty")} ${idx + 1}`} className={inputCls} type="number" inputMode="decimal" value={item.qty} onChange={(e) => patchItem(idx, { qty: e.target.value })} placeholder={t("qty")} /></label>
-                <label className="block"><span className={labelCls}>{t("unitWord")}</span>
-                  <UnitPicker token={token} ariaLabel={`Unit ${idx + 1}`} value={item.unit} onChange={(unit) => patchItem(idx, { unit })} /></label>
+                <div className="block"><span className={labelCls}>{t("unitWord")}</span>
+                  <UnitPicker token={token} ariaLabel={`Unit ${idx + 1}`} value={item.unit} onChange={(unit) => patchItem(idx, { unit })} /></div>
                 <label className="block"><span className={labelCls}>{t("rate")}</span>
                   <input {...FIELDS.createInvoice.items.rate} aria-label={`${t("rate")} ${idx + 1}`} className={inputCls} type="number" inputMode="decimal" value={item.rate} onChange={(e) => patchItem(idx, { rate: e.target.value })} placeholder={t("rate")} /></label>
               </div>
@@ -3948,7 +4001,7 @@ function StockBook({ token }: { token: string }) {
             <Field label={t("name")}><input {...FIELDS.saveStockItem.name} aria-label={t("name")} className={inputCls} value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} required placeholder={t("name")} /></Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label={t("qty")}><input {...FIELDS.saveStockItem.qty} aria-label={t("qty")} className={inputCls} type="number" inputMode="decimal" value={editing.qty} onChange={(e) => setEditing({ ...editing, qty: e.target.value })} placeholder={t("qty")} /></Field>
-              <Field label={t("unitWord")}><UnitPicker token={token} ariaLabel="Unit" value={editing.unit} onChange={(unit) => setEditing({ ...editing, unit })} /></Field>
+              <div className="block"><span className={labelCls}>{t("unitWord")}</span><UnitPicker token={token} ariaLabel="Unit" value={editing.unit} onChange={(unit) => setEditing({ ...editing, unit })} /></div>
               <Field label={t("costPrice")}><input {...FIELDS.saveStockItem.costPrice} aria-label={t("costPrice")} className={inputCls} type="number" inputMode="decimal" value={editing.costPrice} onChange={(e) => setEditing({ ...editing, costPrice: e.target.value })} placeholder={t("costPrice")} /></Field>
               <Field label={t("salePrice")}><input {...FIELDS.saveStockItem.salePrice} aria-label={t("salePrice")} className={inputCls} type="number" inputMode="decimal" value={editing.salePrice} onChange={(e) => setEditing({ ...editing, salePrice: e.target.value })} placeholder={t("salePrice")} /></Field>
               <Field label={t("lowStock")}><input {...FIELDS.saveStockItem.lowStockAt} aria-label={t("lowStock")} className={inputCls} type="number" inputMode="decimal" value={editing.lowStockAt} onChange={(e) => setEditing({ ...editing, lowStockAt: e.target.value })} placeholder={t("lowStock")} /></Field>
@@ -5222,7 +5275,7 @@ function More({ token, account, nav, module, setModule, goParty, staff, setStaff
 
       <section aria-label={t("financing")} className="space-y-3">
         <h2 className="font-display text-lg font-extrabold tracking-wide text-[var(--text)]">{t("financing")}</h2>
-        <button type="button" onClick={() => setModule("stockFinance")} className="flex w-full items-center gap-3.5 rounded-3xl bg-[var(--surface)] p-4 text-start ring-1 ring-[var(--border)]">
+        <button type="button" onClick={() => setModule("stockFinance")} className="sk-tile flex w-full items-center gap-3.5 rounded-3xl bg-[var(--surface)] p-4 text-start ring-1 ring-[var(--border)]">
           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--green-bg)] text-[var(--accent)]"><HandCoins size={26} /></span>
           <span className="min-w-0 flex-1">
             <span className="font-display flex flex-wrap items-center gap-2 font-extrabold text-[var(--text)]">{t("stockFinance")}</span>
@@ -5230,7 +5283,7 @@ function More({ token, account, nav, module, setModule, goParty, staff, setStaff
           </span>
           <ChevronRight size={20} className="shrink-0 text-[var(--accent)] rtl:rotate-180" />
         </button>
-        <button type="button" onClick={() => setModule("utilityFinance")} className="flex w-full items-center gap-3.5 rounded-3xl bg-[var(--surface)] p-4 text-start ring-1 ring-[var(--border)]">
+        <button type="button" onClick={() => setModule("utilityFinance")} className="sk-tile flex w-full items-center gap-3.5 rounded-3xl bg-[var(--surface)] p-4 text-start ring-1 ring-[var(--border)]">
           <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-[var(--amber-bg)] text-[var(--amber)]"><Zap size={26} /></span>
           <span className="min-w-0 flex-1">
             <span className="font-display flex flex-wrap items-center gap-2 font-extrabold text-[var(--text)]">{t("utilityFinance")}</span>
@@ -5850,7 +5903,7 @@ export function App() {
 
   return (
     <Ctx.Provider value={ctxValue}>
-      <div data-theme={appTheme} data-appearance={account?.appearance ?? "system"} data-big-font={account?.bigFont ? "true" : "false"} dir={rtl ? "rtl" : "ltr"} lang={lang} className="min-h-dvh bg-[var(--bg)]">
+      <div id="smartkhata-root" data-theme={appTheme} data-appearance={account?.appearance ?? "system"} data-big-font={account?.bigFont ? "true" : "false"} dir={rtl ? "rtl" : "ltr"} lang={lang} className="sk-app-bg min-h-dvh bg-[var(--bg)] text-[var(--text)]">
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <div className="sticky top-0 z-40">
         {!online && (
@@ -5911,11 +5964,11 @@ export function App() {
               <Sparkles size={26} className="text-[var(--brand-gold-soft)]" />
             </button>
             <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 pb-safe">
-              <div className="mx-auto mb-3 grid max-w-2xl grid-cols-6 rounded-[1.75rem] bg-[var(--surface)] px-2 py-1.5 shadow-xl ring-1 ring-[var(--border)] max-sm:mx-3">
+              <div className="sk-nav mx-auto mb-3 grid max-w-2xl grid-cols-6 rounded-[2rem] bg-[var(--surface)] px-2 py-2 max-sm:mx-3">
                 {tabs.map((x) => (
                   <button key={x.key} type="button" aria-label={x.label} aria-current={x.active ? "page" : undefined}
                     onClick={x.onClick}
-                    className={`flex min-w-0 flex-col items-center gap-0.5 rounded-2xl px-0.5 py-1.5 text-[11px] font-semibold ${x.active ? "bg-[var(--green-bg)] text-[var(--accent)]" : "text-[var(--dim)]"}`}>
+                    className={`flex min-w-0 flex-col items-center gap-0.5 rounded-3xl px-0.5 py-2 text-[11px] font-bold ${x.active ? "sk-nav-active" : "text-[var(--dim)]"}`}>
                     {x.icon}<span className="max-w-full truncate">{x.label}</span>
                   </button>
                 ))}
