@@ -77,11 +77,11 @@ Web App ki settings mein **Environment Variables** mein ye dalo
 2. Browser mein apna domain kholo. SmartKhata login screen aani chahiye,
    upar "No registration fee • No monthly subscription" likha hoga.
    **Nayi file confirm karne ke liye login screen ke sab se neeche
-   `SmartKhata v2026.12.14` likha ana chahiye** — agar ye na aye to purani
+   `SmartKhata v2026.12.15` likha ana chahiye** — agar ye na aye to purani
    file chal rahi hai, ZIP dobara upload karke Deploy dabao. Login tab par
    **Forgot password?** bhi nazar ana chahiye.
 3. Check karna ho to `https://tumhara-domain/health` kholo —
-   `{"ok":true,"app":"SmartKhata","version":"v2026.12.14","database":"mysql"}`
+   `{"ok":true,"app":"SmartKhata","version":"v2026.12.15","database":"mysql"}`
    ana chahiye.
 
 ## Step 5 — SSL (https) on karo

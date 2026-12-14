@@ -29,5 +29,5 @@
     "start": "node server.cjs"
   },
   "type": "commonjs",
-  "version": "2026.12.14"
+  "version": "2026.12.15"
 }
