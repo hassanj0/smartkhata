@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { inArray } from "drizzle-orm";
 import { Actions } from "./actions";
 import { TABLE_SPECS, useMysql } from "./schema";
-import { PRIVACY_CONTACT_EMAIL, PRIVACY_SECTIONS, PRIVACY_UPDATED, PRIVACY_URL } from "./privacyContent";
+import { PRIVACY_SECTIONS, PRIVACY_UPDATED, PRIVACY_URL } from "./privacyContent";
 import { logoMark } from "./privacyLogo";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -262,7 +262,6 @@ function escapeHtml(text: string): string {
 }
 function linkify(text: string): string {
   return escapeHtml(text)
-    .replaceAll(PRIVACY_CONTACT_EMAIL, `<a href="mailto:${PRIVACY_CONTACT_EMAIL}">${PRIVACY_CONTACT_EMAIL}</a>`)
     .replaceAll(PRIVACY_URL, `<a href="${PRIVACY_URL}">${PRIVACY_URL}</a>`);
 }
 function privacyHtml(): string {
@@ -308,7 +307,7 @@ function privacyHtml(): string {
     <img src="${logoMark}" alt="SmartKhata logo">
     <h1>Privacy Policy</h1>
     <p>SmartKhata — Last updated: ${PRIVACY_UPDATED}</p>
-    <p><a href="mailto:${PRIVACY_CONTACT_EMAIL}">${PRIVACY_CONTACT_EMAIL}</a></p>
+    <p>${PRIVACY_URL}</p>
   </div>
   <div class="card">
 ${sections}

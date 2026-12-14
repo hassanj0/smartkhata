@@ -228,7 +228,7 @@ async function appGeminiKey(ctx: Ctx): Promise<string> {
   return rows[0]?.settingValue || process.env.GEMINI_API_KEY || "";
 }
 
-/* Google (Gmail) sign-in. The owner's Google Cloud OAuth Client ID
+/* Google sign-in. The owner's Google Cloud OAuth Client ID
    (public identifier, not a secret) is APP-level config: the owner
    saves it himself in Profile > Owner: Google Login, or sets the
    GOOGLE_CLIENT_ID environment variable on his hosting. It is never
@@ -554,7 +554,7 @@ const dateField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 export const Actions = {
   signup: defineAction({
-    description: "Create a SmartKhata account with Gmail, mobile number and business details and start a session. SmartKhata is totally free for everyone forever — no registration fee and no monthly subscription; all features are unlocked.",
+    description: "Create a SmartKhata account with email, mobile number and business details and start a session. SmartKhata is totally free for everyone forever — no registration fee and no monthly subscription; all features are unlocked.",
     request: z.object({
       name: z.string().trim().min(2).max(80),
       email: z.string().trim().toLowerCase().email().max(120),
@@ -577,7 +577,7 @@ export const Actions = {
         .where(eq(schema.accounts.email, args.email))
         .limit(1);
       if (existing[0]) {
-        throw new Error("An account already exists for this Gmail. Please log in.");
+        throw new Error("An account already exists for this email. Please log in.");
       }
       // The first real account on a fresh install is the app owner
       // (existing installs got their owner from migration 0013).
@@ -631,7 +631,7 @@ export const Actions = {
         .where(eq(schema.accounts.email, args.email))
         .limit(1);
       const account = rows[0];
-      if (!account) throw new Error("No account found for this Gmail. Please sign up first.");
+      if (!account) throw new Error("No account found for this email. Please sign up first.");
       const hash = await sha256(`${account.salt}:${args.password}`);
       if (hash !== account.passwordHash) throw new Error("Wrong password.");
       const token = await newSession(ctx, account.id);
@@ -640,7 +640,7 @@ export const Actions = {
   }),
 
   getGoogleConfig: defineAction({
-    description: "Public Google (Gmail) sign-in config for the login screen: the owner's OAuth Client ID when configured, so the Continue with Google button can start; configured=false shows a setup note instead.",
+    description: "Public Google sign-in config for the login screen: the owner's OAuth Client ID when configured, so the Continue with Google button can start; configured=false shows a setup note instead.",
     request: z.object({}),
     response: z.object({ configured: z.boolean(), clientId: z.string() }),
     async handler(ctx) {
@@ -650,7 +650,7 @@ export const Actions = {
   }),
 
   googleLogin: defineAction({
-    description: "Sign up or log in directly with a Google (Gmail) ID token, verified server-side with Google. An existing account with the same Gmail is linked and reused (no duplicate); a new Google user is created and goes straight into the app — mobile number is optional and shop/business name can be added later in Profile (defaults come from the Google name). SmartKhata is totally free for everyone forever — no registration fee and no monthly subscription.",
+    description: "Sign up or log in directly with a Google ID token, verified server-side with Google. An existing account with the same email is linked and reused (no duplicate); a new Google user is created and goes straight into the app — mobile number is optional and shop/business name can be added later in Profile (defaults come from the Google name). SmartKhata is totally free for everyone forever — no registration fee and no monthly subscription.",
     request: z.object({
       credential: z.string().trim().min(20).max(4000),
       country: countryEnum.default("PK"),
@@ -662,7 +662,7 @@ export const Actions = {
       if (!clientId) throw new Error("Google login is not set up yet. Please use email and password, or ask the owner to add the Google Client ID.");
       const profile = await verifyGoogleIdToken(args.credential, clientId);
       const db = ctx.db<typeof schema>();
-      // Same Google account first, then same Gmail (link, never duplicate).
+      // Same Google account first, then same email (link, never duplicate).
       let account = (await db.select().from(schema.accounts)
         .where(eq(schema.accounts.googleSub, profile.sub)).limit(1))[0];
       if (!account) {
@@ -670,7 +670,7 @@ export const Actions = {
           .where(eq(schema.accounts.email, profile.email)).limit(1))[0];
         if (byEmail) {
           if (byEmail.googleSub && byEmail.googleSub !== profile.sub) {
-            throw new Error("This Gmail is already linked to a different Google account. Please log in with email and password.");
+            throw new Error("This email is already linked to a different Google account. Please log in with email and password.");
           }
           const updated = await db.update(schema.accounts)
             .set({ googleSub: profile.sub })
@@ -711,7 +711,7 @@ export const Actions = {
           }).returning();
           account = inserted[0];
         } catch (e) {
-          // Concurrent signup with the same Gmail: link to that row.
+          // Concurrent signup with the same email: link to that row.
           const raced = (await db.select().from(schema.accounts)
             .where(eq(schema.accounts.email, profile.email)).limit(1))[0];
           if (raced) { account = raced; isNew = false; }
@@ -927,7 +927,7 @@ getEmailConfig: defineAction({
   }),
 
   setOwnerGoogleClientId: defineAction({
-    description: "Owner only: save, replace or remove (empty) the Google OAuth Client ID that enables Continue with Google (Gmail) signup and login for all users. The owner creates it in Google Cloud Console and enters it himself; it is a public identifier, not a secret.",
+    description: "Owner only: save, replace or remove (empty) the Google OAuth Client ID that enables Continue with Google signup and login for all users. The owner creates it in Google Cloud Console and enters it himself; it is a public identifier, not a secret.",
     request: z.object({ token: tokenField, clientId: z.string().trim().max(200) }),
     response: z.object({ account: accountShape, configured: z.boolean() }),
     async handler(ctx, args) {
