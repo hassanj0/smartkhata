@@ -81,7 +81,7 @@ Web App ki settings mein **Environment Variables** mein ye dalo
    file chal rahi hai, ZIP dobara upload karke Deploy dabao. Login tab par
    **Forgot password?** bhi nazar ana chahiye.
 3. Check karna ho to `https://tumhara-domain/health` kholo —
-   `{"ok":true,"app":"SmartKhata","version":"v2026.12.15","database":"mysql"}`
+   `{"ok":true,"app":"SmartKhata","version":"v2026.12.16","database":"mysql"}`
    ana chahiye.
 
 ## Step 5 — SSL (https) on karo
@@ -256,11 +256,11 @@ variable use karo.)
 
 ## Package ke andar kya hai
 
-- `server.cjs` (CommonJS entry, Hostinger Express preset ke `require()`
+- `server.js` (CommonJS entry, Hostinger Express preset ke `require()`
   ke liye) + `app.mjs` + `chunk-*.mjs` — Node server (PORT environment
   se leta hai)
 - `public/` — bani hui app (Logo 1 ke saath)
-- `package.json` — `npm start` = `node server.cjs`, sirf `mysql2` dependency
+- `package.json` — `npm start` = `node server.js`, sirf `mysql2` dependency
 - `.env.example` — environment variables ki misaal (asal values hPanel mein)
 - `src/` — app ka source code (client + server), mustaqbil ki tabdeeli ke liye
 - `build.mjs` — developer ke liye dobara build karne ki script (Bun chahiye;
