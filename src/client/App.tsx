@@ -921,10 +921,29 @@ function CustomerBalanceSearch({ token }: { token: string }) {
   );
 }
 
-/* Continue with Google. Uses Google Identity Services with
-   the owner's OAuth Client ID from the server (getGoogleConfig).
-   When no Client ID is configured yet, a clear setup note shows
-   instead of a broken button; email/password keeps working. */
+/* Continue with Google. On the website this uses Google Identity
+   Services with the owner's OAuth Client ID from the server
+   (getGoogleConfig). Inside the Android app (WebView) Google's web
+   sign-in cannot be used — Google blocks OAuth in embedded WebViews
+   and sending it to the phone browser logs the user in on the web,
+   not in the app — so the app exposes a native bridge
+   (window.SmartKhataAndroid, Credential Manager) and this button
+   calls it instead; the returned ID token goes through the exact
+   same server googleLogin exchange. When no Client ID is configured
+   yet, a clear setup note shows instead of a broken button;
+   email/password keeps working. */
+type SmartKhataAndroidBridge = {
+  isNativeGoogleSignIn?: () => boolean;
+  signInWithGoogle: (serverClientId: string) => void;
+};
+function androidGoogleBridge(): SmartKhataAndroidBridge | null {
+  const bridge = (window as unknown as { SmartKhataAndroid?: SmartKhataAndroidBridge }).SmartKhataAndroid;
+  try {
+    return bridge && bridge.isNativeGoogleSignIn?.() ? bridge : null;
+  } catch {
+    return null;
+  }
+}
 function GoogleGIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true" className="shrink-0">
@@ -944,9 +963,40 @@ function GoogleSignInButton({ onCredential, busy }: { onCredential: (credential:
   callbackRef.current = onCredential;
   const [scriptFailed, setScriptFailed] = useState(false);
   const [showNote, setShowNote] = useState(false);
+  const [nativeBusy, setNativeBusy] = useState(false);
+  const [nativeFailed, setNativeFailed] = useState(false);
   const clientId = configQ.data?.configured ? configQ.data.clientId : "";
+  const bridge = typeof window !== "undefined" ? androidGoogleBridge() : null;
+  // Old Android app builds have no bridge: their WebView would send
+  // Google sign-in to the phone browser, so show the setup note
+  // (email/password still works) instead of the web Google button.
+  const inOldAndroidApp = !bridge && typeof navigator !== "undefined"
+    && navigator.userAgent.includes("SmartKhataAndroid");
 
   useEffect(() => {
+    if (!bridge) return;
+    const w = window as unknown as {
+      __smartKhataGoogleCredential?: (credential: string) => void;
+      __smartKhataGoogleError?: (message: string) => void;
+    };
+    w.__smartKhataGoogleCredential = (credential: string) => {
+      setNativeBusy(false);
+      setNativeFailed(false);
+      if (credential) callbackRef.current(credential);
+    };
+    w.__smartKhataGoogleError = () => {
+      setNativeBusy(false);
+      setNativeFailed(true);
+    };
+    return () => {
+      delete w.__smartKhataGoogleCredential;
+      delete w.__smartKhataGoogleError;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (bridge || inOldAndroidApp) return;
     if (!clientId || !holderRef.current) return;
     let cancelled = false;
     const render = () => {
@@ -990,7 +1040,31 @@ function GoogleSignInButton({ onCredential, busy }: { onCredential: (credential:
   if (configQ.isPending) {
     return <p className="py-1 text-center text-sm text-[var(--dim)]">{t("loading")}</p>;
   }
-  if (!clientId || scriptFailed) {
+  if (bridge && clientId) {
+    return (
+      <div className="space-y-2">
+        <button type="button" aria-label={t("continueGoogle")} disabled={busy || nativeBusy}
+          onClick={() => {
+            setNativeFailed(false);
+            setNativeBusy(true);
+            try {
+              bridge.signInWithGoogle(clientId);
+            } catch {
+              setNativeBusy(false);
+              setNativeFailed(true);
+            }
+          }}
+          className="flex w-full items-center justify-center gap-2.5 rounded-full border border-[var(--border)] bg-white px-4 py-3 font-semibold text-[#1f1f1f] shadow-sm disabled:opacity-60">
+          <GoogleGIcon /> {t("continueGoogle")}
+        </button>
+        {(busy || nativeBusy) && <p className="text-center text-sm text-[var(--dim)]">{t("wait")}</p>}
+        {nativeFailed && (
+          <p role="status" className="rounded-xl bg-[var(--amber-bg)] px-3 py-2.5 text-sm font-medium text-[var(--text)]">{t("googleFailed")}</p>
+        )}
+      </div>
+    );
+  }
+  if (!clientId || scriptFailed || inOldAndroidApp) {
     return (
       <div className="space-y-2">
         <button type="button" aria-label={t("continueGoogle")} onClick={() => setShowNote(true)}
@@ -1060,7 +1134,7 @@ function PrivacyPage({ onClose }: { onClose: () => void }) {
 
 /* Visible build marker: lets the owner confirm a fresh deploy is live
    (login footer). Bump this date on every hosting redeploy. */
-export const APP_VERSION = "v2026.12.15";
+export const APP_VERSION = "v2026.12.16";
 
 function PrivacyFooterLink({ onShowPrivacy }: { onShowPrivacy: () => void }) {
   const { t } = useApp();
