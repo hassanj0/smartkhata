@@ -551,6 +551,18 @@ async function partyBalances(ctx: Ctx, accountId: number, shopId?: number) {
 
 const tokenField = z.string().min(10).max(200);
 const dateField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+// Offline sync idempotency: the client generates one clientId per
+// offline-queued add and reuses it on every retry, so a save that
+// reached the server but whose response was lost never duplicates.
+const clientIdField = z.string().trim().max(100).default("");
+
+async function findByClientId(ctx: Ctx, table: any, accountId: number, clientId: string): Promise<any | null> {
+  if (!clientId) return null;
+  const db = ctx.db<typeof schema>();
+  const rows = await db.select().from(table)
+    .where(and(eq(table.accountId, accountId), eq(table.clientId, clientId))).limit(1);
+  return rows[0] ?? null;
+}
 
 export const Actions = {
   signup: defineAction({
@@ -1245,11 +1257,14 @@ getEmailConfig: defineAction({
       openingDirection: z.enum(["diya", "liya"]).default("diya"),
       date: dateField,
       shopId: z.number().int().min(0).default(0),
+      clientId: clientIdField,
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const account = await requireAccount(ctx, args.token);
       const db = ctx.db<typeof schema>();
+      const existingParty = await findByClientId(ctx, schema.parties, account.id, args.clientId);
+      if (existingParty) return { id: existingParty.id };
       const inserted = await db
         .insert(schema.parties)
         .values({
@@ -1260,6 +1275,7 @@ getEmailConfig: defineAction({
           kind: args.kind,
           address: args.address,
           note: args.note,
+          clientId: args.clientId,
         })
         .returning();
       const party = inserted[0];
@@ -1271,6 +1287,7 @@ getEmailConfig: defineAction({
           direction: args.openingDirection,
           amount: args.openingBalance,
           detail: "Opening balance",
+          clientId: args.clientId ? `${args.clientId}:opening` : "",
           date: args.date,
         });
       }
@@ -1467,6 +1484,7 @@ getEmailConfig: defineAction({
       detail: z.string().trim().max(300).default(""),
       date: dateField,
       dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).or(z.literal("")).default(""),
+      clientId: clientIdField,
     }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
@@ -1483,6 +1501,8 @@ getEmailConfig: defineAction({
         )
         .limit(1);
       if (!rows[0]) throw new Error("Party not found.");
+      const existingEntry = await findByClientId(ctx, schema.khataEntries, account.id, args.clientId);
+      if (existingEntry) return { id: existingEntry.id };
       const inserted = await db
         .insert(schema.khataEntries)
         .values({
@@ -1491,6 +1511,7 @@ getEmailConfig: defineAction({
           direction: args.direction,
           amount: args.amount,
           detail: args.detail,
+          clientId: args.clientId,
           dueDate: args.dueDate,
           date: args.date,
         })
@@ -1561,12 +1582,15 @@ getEmailConfig: defineAction({
       note: z.string().trim().max(300).default(""),
       khataPartyId: z.number().int().positive().nullable().default(null),
       shopId: z.number().int().min(0).default(0),
+      clientId: clientIdField,
     }),
     response: z.object({ invoice: invoiceShape }),
     async handler(ctx, args) {
       const account = await requireAccount(ctx, args.token);
       await assertValidUnits(ctx, account.id, args.items.map((i) => i.unit));
       const db = ctx.db<typeof schema>();
+      const existingInvoice = await findByClientId(ctx, schema.invoices, account.id, args.clientId);
+      if (existingInvoice) return { invoice: invoiceOut(existingInvoice) };
       const subtotal = args.items.reduce((s, i) => s + i.qty * i.rate, 0);
       const afterDiscount = Math.max(0, subtotal - args.discount);
       const total = afterDiscount + (afterDiscount * args.taxPercent) / 100;
@@ -1613,6 +1637,7 @@ getEmailConfig: defineAction({
           total,
           paid: Math.min(args.paid, total),
           note: args.note,
+          clientId: args.clientId,
         })
         .returning();
       const row = inserted[0];
@@ -1636,6 +1661,7 @@ getEmailConfig: defineAction({
             direction: "diya",
             amount: due,
             detail: `Invoice #${number} due amount`,
+            clientId: args.clientId ? `${args.clientId}:due` : "",
             date: args.date,
           });
         }
@@ -1946,18 +1972,20 @@ getEmailConfig: defineAction({
 
   saveStockItem: defineAction({
     description: "Add or edit a stock item with quantity, unit (built-in like tola/mann/than or the account's custom unit), prices, low-stock level and barcode.",
-    request: z.object({ token: tokenField, id: z.number().int().positive().nullable().default(null), shopId: z.number().int().min(0).default(0), name: z.string().trim().min(1).max(120), qty: z.number().min(0).max(1000000), unit, costPrice: z.number().min(0).max(100000000).default(0), salePrice: z.number().min(0).max(100000000).default(0), lowStockAt: z.number().min(0).max(1000000).default(5), barcode: z.string().trim().max(80).default(""), isFavorite: z.boolean().default(false) }),
+    request: z.object({ token: tokenField, id: z.number().int().positive().nullable().default(null), shopId: z.number().int().min(0).default(0), name: z.string().trim().min(1).max(120), qty: z.number().min(0).max(1000000), unit, costPrice: z.number().min(0).max(100000000).default(0), salePrice: z.number().min(0).max(100000000).default(0), lowStockAt: z.number().min(0).max(1000000).default(5), barcode: z.string().trim().max(80).default(""), isFavorite: z.boolean().default(false), clientId: clientIdField }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const account = await requireAccount(ctx, args.token);
       await assertValidUnits(ctx, account.id, [args.unit]);
       const db = ctx.db<typeof schema>();
-      const values = { accountId: account.id, shopId: args.shopId, name: args.name, qty: args.qty, unit: args.unit, costPrice: args.costPrice, salePrice: args.salePrice, lowStockAt: args.lowStockAt, barcode: args.barcode, isFavorite: args.isFavorite ? 1 : 0 };
+      const values = { accountId: account.id, shopId: args.shopId, name: args.name, qty: args.qty, unit: args.unit, costPrice: args.costPrice, salePrice: args.salePrice, lowStockAt: args.lowStockAt, barcode: args.barcode, isFavorite: args.isFavorite ? 1 : 0, clientId: args.clientId };
       if (args.id) {
         await db.update(schema.stockItems).set(values).where(and(eq(schema.stockItems.id, args.id), eq(schema.stockItems.accountId, account.id)));
         ctx.invalidateQueries();
         return { id: args.id };
       }
+      const existingStock = await findByClientId(ctx, schema.stockItems, account.id, args.clientId);
+      if (existingStock) return { id: existingStock.id };
       const inserted = await db.insert(schema.stockItems).values(values).returning();
       ctx.invalidateQueries();
       return { id: inserted[0]?.id ?? 0 };
@@ -2006,12 +2034,14 @@ getEmailConfig: defineAction({
 
   addCashEntry: defineAction({
     description: "Add a cash in / cash out entry.",
-    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0), direction: z.enum(["in", "out"]), amount: z.number().positive().max(1000000000), detail: z.string().trim().max(300).default(""), date: dateField }),
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0), direction: z.enum(["in", "out"]), amount: z.number().positive().max(1000000000), detail: z.string().trim().max(300).default(""), date: dateField, clientId: clientIdField }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const account = await requireAccount(ctx, args.token);
       const db = ctx.db<typeof schema>();
-      const inserted = await db.insert(schema.cashEntries).values({ accountId: account.id, shopId: args.shopId, direction: args.direction, amount: args.amount, detail: args.detail, date: args.date }).returning();
+      const existingCash = await findByClientId(ctx, schema.cashEntries, account.id, args.clientId);
+      if (existingCash) return { id: existingCash.id };
+      const inserted = await db.insert(schema.cashEntries).values({ accountId: account.id, shopId: args.shopId, direction: args.direction, amount: args.amount, detail: args.detail, clientId: args.clientId, date: args.date }).returning();
       ctx.invalidateQueries();
       return { id: inserted[0]?.id ?? 0 };
     },
@@ -2062,13 +2092,15 @@ getEmailConfig: defineAction({
 
   addExpense: defineAction({
     description: "Add a daily expense (amount, category, title, note, date). Saved as a categorized cash-out entry, so cash-in-hand drops exactly once — no double counting.",
-    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0), amount: z.number().positive().max(1000000000), category: z.string().trim().min(1).max(60), title: z.string().trim().min(1).max(120), note: z.string().trim().max(300).default(""), date: dateField }),
+    request: z.object({ token: tokenField, shopId: z.number().int().min(0).default(0), amount: z.number().positive().max(1000000000), category: z.string().trim().min(1).max(60), title: z.string().trim().min(1).max(120), note: z.string().trim().max(300).default(""), date: dateField, clientId: clientIdField }),
     response: z.object({ id: z.number() }),
     async handler(ctx, args) {
       const account = await requireAccount(ctx, args.token);
       const db = ctx.db<typeof schema>();
+      const existingExpense = await findByClientId(ctx, schema.cashEntries, account.id, args.clientId);
+      if (existingExpense) return { id: existingExpense.id };
       const inserted = await db.insert(schema.cashEntries).values({
-        accountId: account.id, shopId: args.shopId, direction: "out", amount: args.amount,
+        accountId: account.id, shopId: args.shopId, direction: "out", amount: args.amount, clientId: args.clientId,
         detail: args.note, expenseCategory: args.category, expenseTitle: args.title, date: args.date,
       }).returning();
       ctx.invalidateQueries();

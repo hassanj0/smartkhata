@@ -127,6 +127,12 @@ async function initDb(): Promise<any> {
         "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cash_entries' AND COLUMN_NAME = ?", [col]);
       if (!(rows as unknown[]).length) await pool.query(`ALTER TABLE \`cash_entries\` ADD COLUMN \`${col}\` ${def}`);
     }
+    // Upgrade path: offline-sync client_id columns (idempotency).
+    for (const table of ["parties", "khata_entries", "invoices", "stock_items", "cash_entries"]) {
+      const [rows] = await pool.query(
+        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = 'client_id'", [table]);
+      if (!(rows as unknown[]).length) await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN \`client_id\` VARCHAR(100) NOT NULL DEFAULT ''`);
+    }
     return wrapMysqlDb(drizzle(pool));
   }
   // SQLite fallback: Node 22+ built-in node:sqlite via drizzle proxy.
@@ -149,6 +155,10 @@ async function initDb(): Promise<any> {
     const cashCols = (raw.prepare("PRAGMA table_info(cash_entries)").all() as { name: string }[]).map((r) => r.name);
     if (!cashCols.includes("expense_category")) raw.exec("ALTER TABLE cash_entries ADD COLUMN expense_category TEXT NOT NULL DEFAULT ''");
     if (!cashCols.includes("expense_title")) raw.exec("ALTER TABLE cash_entries ADD COLUMN expense_title TEXT NOT NULL DEFAULT ''");
+    for (const table of ["parties", "khata_entries", "invoices", "stock_items", "cash_entries"]) {
+      const cols = (raw.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((r) => r.name);
+      if (!cols.includes("client_id")) raw.exec(`ALTER TABLE ${table} ADD COLUMN client_id TEXT NOT NULL DEFAULT ''`);
+    }
   }
   const { drizzle } = await import("drizzle-orm/sqlite-proxy");
   return drizzle(async (sql: string, params: any[], method: string) => {
@@ -345,7 +355,7 @@ export async function start() {
       }
 
       if (url.pathname === "/health") {
-        return sendJson(res, 200, { ok: true, app: "SmartKhata", version: "v2026.12.16", database: useMysql ? "mysql" : "sqlite" });
+        return sendJson(res, 200, { ok: true, app: "SmartKhata", version: "v2026.12.17", database: useMysql ? "mysql" : "sqlite" });
       }
 
       if (req.method === "POST" && (url.pathname === "/actions" || url.pathname === "/api/actions")) {
@@ -405,7 +415,7 @@ export async function start() {
           res.writeHead(200, {
             "Content-Type": MIME[extname(filePath).toLowerCase()] || "application/octet-stream",
             "Content-Length": bytes.length,
-            "Cache-Control": requested === "/index.html" ? "no-cache" : "public, max-age=31536000, immutable",
+            "Cache-Control": requested === "/index.html" || requested === "/sw.js" ? "no-cache" : "public, max-age=31536000, immutable",
           });
           return res.end(req.method === "HEAD" ? undefined : bytes);
         }
