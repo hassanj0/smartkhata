@@ -345,7 +345,7 @@ export async function start() {
       }
 
       if (url.pathname === "/health") {
-        return sendJson(res, 200, { ok: true, app: "SmartKhata", version: "v2026.12.15", database: useMysql ? "mysql" : "sqlite" });
+        return sendJson(res, 200, { ok: true, app: "SmartKhata", version: "v2026.12.16", database: useMysql ? "mysql" : "sqlite" });
       }
 
       if (req.method === "POST" && (url.pathname === "/actions" || url.pathname === "/api/actions")) {
