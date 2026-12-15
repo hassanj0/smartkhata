@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { SafeAreaTopScrim, fileToBase64 } from "./shim";
+import { OFFLINE_EVENT, SafeAreaTopScrim, fileToBase64, flushOfflineQueue, offlineQueue, removeQueuedByTempId, type QueuedItem } from "./shim";
 import {
 ArrowDownLeft, ArrowLeft, ArrowUpRight, BarChart3, Barcode, BookOpenText, Bot,
 Building2, Calculator, Camera, Check, ChevronDown, ChevronRight, ContactRound, Copy, Delete, Download, Eye, EyeOff, FileText, Gauge, HandCoins, Home, Landmark,
@@ -32,7 +32,6 @@ const TOKEN_KEY = "smartkhata-token";
 const THEME_KEY = "smartkhata-app-theme";
 const LANG_KEY = "smartkhata-language";
 const SHOP_KEY = "smartkhata-shop";
-const QUEUE_KEY = "smartkhata-offline-queue";
 const CACHE_KEY = "smartkhata-query-cache";
 
 const APP_THEMES = [
@@ -1134,7 +1133,7 @@ function PrivacyPage({ onClose }: { onClose: () => void }) {
 
 /* Visible build marker: lets the owner confirm a fresh deploy is live
    (login footer). Bump this date on every hosting redeploy. */
-export const APP_VERSION = "v2026.12.16";
+export const APP_VERSION = "v2026.12.17";
 
 function PrivacyFooterLink({ onShowPrivacy }: { onShowPrivacy: () => void }) {
   const { t } = useApp();
@@ -1165,6 +1164,7 @@ function AuthScreen({ onToken, appTheme, setAppTheme, onShowPrivacy }: { onToken
   };
   const authError = (e: unknown) => {
     const msg = errMsg(e, t("wrong"));
+    if (!navigator.onLine || /fetch|network|offline/i.test(msg)) { showError("Offline — login ke liye internet chahiye."); return; }
     if (/already exists/i.test(msg)) { setMode("login"); showError(t("accountExists")); return; }
     if (/no account found/i.test(msg)) { setMode("signup"); showError(t("noAccountYet")); return; }
     if (/wrong password/i.test(msg)) { showError(t("wrongPassword")); return; }
@@ -1218,6 +1218,14 @@ function AuthScreen({ onToken, appTheme, setAppTheme, onShowPrivacy }: { onToken
     return null;
   };
   const busy = signup.isPending || login.isPending || google.isPending;
+  const [isOffline, setIsOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
+  useEffect(() => {
+    const on = () => setIsOffline(false);
+    const off = () => setIsOffline(true);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", off);
+    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); };
+  }, []);
 
   return (
     <div className="mx-auto w-full max-w-lg px-4 pb-10 pt-4">
@@ -1232,6 +1240,12 @@ function AuthScreen({ onToken, appTheme, setAppTheme, onShowPrivacy }: { onToken
         </div>
       </div>
 
+      {isOffline && (
+        <p className="mt-4 flex items-center gap-2 rounded-2xl bg-[var(--amber-bg)] px-4 py-3 text-sm font-semibold text-[var(--amber)]" role="status">
+          <WifiOff size={17} className="shrink-0" />
+          Offline — pehli dafa login ke liye internet chahiye. Ek dafa login ho jaye to app offline bhi chalegi.
+        </p>
+      )}
       <section aria-label={t("features")} className="mt-4 grid grid-cols-4 gap-2 text-center">
         {[
           { icon: <BookOpenText size={22} />, label: t("khata") },
@@ -1934,27 +1948,6 @@ function KhataList({ token, account, goParty }: { token: string; account: Accoun
   );
 }
 
-function removeQueuedOffline(item: Record<string, unknown>) {
-  try {
-    const raw = localStorage.getItem(QUEUE_KEY);
-    const arr = raw ? (JSON.parse(raw) as Record<string, unknown>[]) : [];
-    const key = JSON.stringify(item);
-    for (let i = arr.length - 1; i >= 0; i--) {
-      if (JSON.stringify(arr[i]) === key) { arr.splice(i, 1); break; }
-    }
-    localStorage.setItem(QUEUE_KEY, JSON.stringify(arr));
-  } catch { /* ignore */ }
-}
-
-function queueOffline(item: Record<string, unknown>) {
-  try {
-    const raw = localStorage.getItem(QUEUE_KEY);
-    const arr = raw ? (JSON.parse(raw) as unknown[]) : [];
-    arr.push(item);
-    localStorage.setItem(QUEUE_KEY, JSON.stringify(arr));
-  } catch { /* ignore */ }
-}
-
 function PartyDetail({ token, partyId, account, back, goInvoice, makeInvoice }: {
   token: string; partyId: number; account: Account; back: () => void; nav: Nav;
   goInvoice: (id: number) => void; makeInvoice: (partyId: number) => void;
@@ -1968,28 +1961,18 @@ function PartyDetail({ token, partyId, account, back, goInvoice, makeInvoice }: 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [shareCode, setShareCode] = useState("");
   const [printing, setPrinting] = useState(false);
-  const q = useQuery({ queryKey: ["party", token, partyId], queryFn: () => api.getParty({ token, partyId }) });
+  const q = useQuery({ queryKey: ["party", token, partyId], queryFn: () => api.getParty({ token, partyId }), enabled: partyId > 0 });
   const addEntry = useMutation({
     mutationFn: () => api.addEntry({ token, partyId, direction: entryDir ?? "diya", amount: Number(amount), detail, date, dueDate: entryDir === "diya" ? dueDate : "" }),
     onSuccess: (r) => {
       void qc.invalidateQueries();
-      showUndo(`${t("entrySaved")} — ${money(Number(amount))}`, async () => { await api.deleteEntry({ token, entryId: r.id }); void qc.invalidateQueries(); });
+      showUndo(`${t("entrySaved")} — ${money(Number(amount))}${r.offlineQueued ? ` • ${t("queuedOffline")}` : ""}`, async () => {
+        if (r.id < 0) { removeQueuedByTempId(r.id); void qc.invalidateQueries(); return; }
+        await api.deleteEntry({ token, entryId: r.id }); void qc.invalidateQueries();
+      });
       setEntryDir(null); setAmount(""); setDetail(""); setDueDate(""); setError(null);
     },
-    onError: (e) => {
-      // Try the server first; only queue offline when the save truly
-      // could not reach it (navigator.onLine can be wrong while the
-      // app server is still reachable).
-      const msg = errMsg(e, t("wrong"));
-      if ((!navigator.onLine || /fetch|network|offline/i.test(msg))) {
-        const queued = { type: "khata", partyId, direction: entryDir ?? "diya", amount: Number(amount), detail, date, dueDate: entryDir === "diya" ? dueDate : "" };
-        queueOffline(queued);
-        showUndo(`${t("entrySaved")} — ${money(Number(amount))}`, async () => removeQueuedOffline(queued));
-        setError(t("queuedOffline")); setEntryDir(null); setAmount(""); setDetail(""); setDueDate("");
-        return;
-      }
-      setError(msg);
-    },
+    onError: (e) => setError(errMsg(e, t("wrong"))),
   });
   const deleteEntry = useMutation({ mutationFn: (entryId: number) => api.deleteEntry({ token, entryId }), onSuccess: () => void qc.invalidateQueries(), onError: (e) => setError(errMsg(e, t("wrong"))) });
   const deleteParty = useMutation({ mutationFn: () => api.deleteParty({ token, partyId }), onSuccess: () => { void qc.invalidateQueries(); back(); }, onError: (e) => setError(errMsg(e, t("wrong"))) });
@@ -2011,8 +1994,8 @@ function PartyDetail({ token, partyId, account, back, goInvoice, makeInvoice }: 
   return (
     <div className="space-y-4">
       <button type="button" onClick={back} className="flex items-center gap-1 font-medium text-[var(--accent)]"><ArrowLeft size={18} className="rtl:rotate-180" /> {t("khata")}</button>
-      {q.isPending && <p className="text-[var(--dim)]">{t("loading")}</p>}
-      {q.error && <ErrorNote text={errMsg(q.error, t("wrong"))} />}
+      {q.isPending && partyId > 0 && !q.data && <p className="text-[var(--dim)]">{t("loading")}</p>}
+      {q.error && !q.data && <ErrorNote text={errMsg(q.error, t("wrong"))} />}
       {party && q.data && (
         <>
           <header className="rounded-3xl bg-[var(--surface)] p-5 ring-1 ring-[var(--border)]">
@@ -3494,7 +3477,7 @@ function InvoiceBuilder({ token, account, back, onCreated, mode = "invoice", pre
         date, theme, items: cleanItems,
         discount: Number(discount) || 0, taxPercent: Number(taxPercent) || 0,
         paid: Number(paid) || 0, note,
-        khataPartyId: addBaqaya && partyId > 0 && due > 0 ? partyId : null,
+        khataPartyId: addBaqaya && partyId !== 0 && due > 0 ? partyId : null,
       });
       return r.invoice.id;
     },
@@ -4123,19 +4106,12 @@ function CashBook({ token, onExpenses }: { token: string; onExpenses?: () => voi
   const q = useQuery({ queryKey: ["cash", token, shopId], queryFn: () => api.listCash({ token, shopId }) });
   const add = useMutation({ mutationFn: () => api.addCashEntry({ token, shopId, direction: dir ?? "in", amount: Number(amount), detail, date }), onSuccess: (r) => {
     void qc.invalidateQueries();
-    showUndo(`${t("entrySaved")} — ${money(Number(amount))}`, async () => { await api.deleteCashEntry({ token, id: r.id }); void qc.invalidateQueries(); });
+    showUndo(`${t("entrySaved")} — ${money(Number(amount))}${r.offlineQueued ? ` • ${t("queuedOffline")}` : ""}`, async () => {
+      if (r.id < 0) { removeQueuedByTempId(r.id); void qc.invalidateQueries(); return; }
+      await api.deleteCashEntry({ token, id: r.id }); void qc.invalidateQueries();
+    });
     setDir(null); setAmount(""); setDetail("");
-  }, onError: (e) => {
-    const msg = errMsg(e, t("wrong"));
-    if ((!navigator.onLine || /fetch|network|offline/i.test(msg))) {
-      const queued = { type: "cash", shopId, direction: dir ?? "in", amount: Number(amount), detail, date };
-      queueOffline(queued);
-      showUndo(`${t("entrySaved")} — ${money(Number(amount))}`, async () => removeQueuedOffline(queued));
-      setError(t("queuedOffline")); setDir(null); setAmount(""); setDetail("");
-      return;
-    }
-    setError(msg);
-  } });
+  }, onError: (e) => setError(errMsg(e, t("wrong"))) });
   const del = useMutation({ mutationFn: (id: number) => api.deleteCashEntry({ token, id }), onSuccess: () => void qc.invalidateQueries() });
   return (
     <div className="space-y-4">
@@ -5802,7 +5778,138 @@ function PinLock({ token, account, onUnlock, onLogout }: {
   );
 }
 
+/* ------------------------- Offline optimistic cache ------------------------ */
+
+function pendingLabel(item: QueuedItem): string {
+  const args = item.args ?? {};
+  switch (item.action ?? item.type) {
+    case "addEntry": case "khata":
+      return `Khata entry — ${args.direction === "liya" || item.direction === "liya" ? "Received" : "Gave"}${args.detail ? ` • ${String(args.detail)}` : ""}`;
+    case "addParty": return `New ${String(args.kind ?? "customer")} — ${String(args.name ?? "")}`;
+    case "createInvoice": return `Invoice — ${String(args.customerName ?? "")}`;
+    case "addCashEntry": case "cash": return `Cash ${args.direction === "out" || item.direction === "out" ? "out" : "in"}${args.detail ? ` • ${String(args.detail)}` : ""}`;
+    case "addExpense": return `Expense — ${String(args.title ?? "")}`;
+    case "updateExpense": return `Expense edit — ${String(args.title ?? "")}`;
+    case "saveStockItem": return `Stock — ${String(args.name ?? "")}`;
+    default: return "Pending entry";
+  }
+}
+
+/* Patch cached query data for one newly queued offline add so it is
+   visible immediately with updated balances. Server data replaces
+   this on sync (queries invalidate after a successful flush). */
+function patchOfflineCache(qc: ReturnType<typeof useQueryClient>, token: string | null, item: QueuedItem) {
+  if (!token || !item.action) return;
+  const args = item.args ?? {};
+  const patchLists = (keyName: string, fn: (data: any) => any) => {
+    for (const [key, data] of qc.getQueriesData({ queryKey: [keyName, token] })) {
+      if (data) qc.setQueryData(key, fn(data));
+    }
+  };
+  try {
+    if (item.action === "addParty") {
+      const opening = Number(args.openingBalance) || 0;
+      const balance = args.openingDirection === "liya" ? -opening : opening;
+      const party = {
+        id: item.tempId, shopId: Number(args.shopId ?? 0), shareCode: "",
+        name: String(args.name ?? ""), phone: String(args.phone ?? ""),
+        kind: String(args.kind ?? "customer"), address: String(args.address ?? ""),
+        note: String(args.note ?? ""), balance, lastDate: String(args.date ?? "") || null,
+        photoUrl: "", entryCount: opening > 0 ? 1 : 0, lastEntryId: 0,
+      };
+      patchLists("parties", (data) => ({
+        ...data,
+        parties: data.parties.some((p: any) => p.id === item.tempId) ? data.parties : [party, ...data.parties],
+      }));
+      qc.setQueryData(["party", token, item.tempId], {
+        party: { ...party, balance },
+        invoices: [],
+        credit: { score: 0, grade: "-", totalCredit: 0, totalRepaid: 0, overdueCount: 0, overdueAmount: 0, dueCount: 0 },
+        entries: opening > 0 ? [{
+          id: item.tempId, direction: String(args.openingDirection ?? "diya"), amount: opening,
+          detail: "Opening balance", date: String(args.date ?? ""), dueDate: "", runningBalance: balance,
+        }] : [],
+      });
+    } else if (item.action === "addEntry") {
+      const partyId = Number(args.partyId);
+      const delta = (args.direction === "liya" ? -1 : 1) * (Number(args.amount) || 0);
+      patchLists("parties", (data) => ({
+        ...data,
+        parties: data.parties.map((p: any) => p.id === partyId
+          ? { ...p, balance: p.balance + delta, lastDate: String(args.date ?? p.lastDate ?? ""), entryCount: (p.entryCount ?? 0) + 1 }
+          : p),
+      }));
+      const detail = qc.getQueryData<any>(["party", token, partyId]);
+      if (detail) {
+        const entries = [...detail.entries, {
+          id: item.tempId, direction: String(args.direction ?? "diya"),
+          amount: Number(args.amount) || 0, detail: String(args.detail ?? ""),
+          date: String(args.date ?? ""), dueDate: String(args.dueDate ?? ""),
+          runningBalance: (detail.party.balance ?? 0) + delta,
+        }];
+        qc.setQueryData(["party", token, partyId], {
+          ...detail, entries,
+          party: { ...detail.party, balance: (detail.party.balance ?? 0) + delta },
+        });
+      }
+    } else if (item.action === "createInvoice") {
+      const items = Array.isArray(args.items) ? (args.items as any[]) : [];
+      const subtotal = items.reduce((sum, i) => sum + (Number(i.qty) || 0) * (Number(i.rate) || 0), 0);
+      const afterDiscount = Math.max(0, subtotal - (Number(args.discount) || 0));
+      const total = afterDiscount + (afterDiscount * (Number(args.taxPercent) || 0)) / 100;
+      const invoice = {
+        id: item.tempId, shopId: Number(args.shopId ?? 0), number: 0,
+        partyId: Number(args.partyId ?? 0), customerName: String(args.customerName ?? ""),
+        customerPhone: String(args.customerPhone ?? ""), date: String(args.date ?? ""),
+        theme: String(args.theme ?? "green"), items, subtotal,
+        discount: Number(args.discount) || 0, taxPercent: Number(args.taxPercent) || 0,
+        total, paid: Math.min(Number(args.paid) || 0, total), note: String(args.note ?? ""),
+      };
+      patchLists("invoices", (data) => ({
+        ...data,
+        invoices: data.invoices.some((inv: any) => inv.id === item.tempId) ? data.invoices : [invoice, ...data.invoices],
+      }));
+    } else if (item.action === "addCashEntry" || item.action === "addExpense") {
+      const isExpense = item.action === "addExpense";
+      const direction = isExpense ? "out" : String(args.direction ?? "in");
+      const amount = Number(args.amount) || 0;
+      patchLists("cash", (data) => ({
+        balance: data.balance + (direction === "in" ? amount : -amount),
+        entries: [{
+          id: item.tempId, direction, amount,
+          detail: String(isExpense ? args.note ?? "" : args.detail ?? ""),
+          expenseCategory: isExpense ? String(args.category ?? "") : "",
+          expenseTitle: isExpense ? String(args.title ?? "") : "",
+          date: String(args.date ?? ""),
+        }, ...data.entries],
+      }));
+      if (isExpense) {
+        patchLists("expenses", (data) => {
+          const month = String(args.date ?? "").slice(0, 7);
+          const entries = [{ id: item.tempId, amount, category: String(args.category ?? ""), title: String(args.title ?? ""), note: String(args.note ?? ""), date: String(args.date ?? "") }, ...data.entries];
+          return { ...data, entries, monthTotal: entries.filter((e: any) => e.date.startsWith(month)).reduce((sum: number, e: any) => sum + e.amount, 0) };
+        });
+      }
+    } else if (item.action === "saveStockItem") {
+      const id = typeof args.id === "number" && args.id ? args.id : item.tempId;
+      const row = {
+        id, name: String(args.name ?? ""), qty: Number(args.qty) || 0,
+        unit: String(args.unit ?? "qty"), costPrice: Number(args.costPrice) || 0,
+        salePrice: Number(args.salePrice) || 0, lowStockAt: Number(args.lowStockAt) || 0,
+        barcode: String(args.barcode ?? ""), isFavorite: Boolean(args.isFavorite),
+      };
+      patchLists("stock", (data) => ({
+        ...data,
+        items: data.items.some((i: any) => i.id === id)
+          ? data.items.map((i: any) => (i.id === id ? row : i))
+          : [row, ...data.items],
+      }));
+    }
+  } catch { /* optimistic patch is best-effort; queue is the truth */ }
+}
+
 /* ----------------------------------- Shell ---------------------------------- */
+
 
 export function App() {
   const qc = useQueryClient();
@@ -5827,7 +5934,10 @@ export function App() {
     undoTimer.current = window.setTimeout(() => setUndoToast(null), 7000);
   };
   const [online, setOnline] = useState(() => (typeof navigator !== "undefined" ? navigator.onLine : true));
-  const [pendingCount, setPendingCount] = useState(0);
+  const [pendingItems, setPendingItems] = useState<QueuedItem[]>(() => offlineQueue());
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const pendingCount = pendingItems.length;
   const [appTheme, setAppThemeState] = useState<AppTheme>(() => {
     const saved = typeof localStorage !== "undefined" ? localStorage.getItem(THEME_KEY) : null;
     return APP_THEMES.some((x) => x.value === saved) ? (saved as AppTheme) : "hara";
@@ -5891,37 +6001,55 @@ export function App() {
     if (account) setOnline(true);
   }, [account?.id]);
 
-  // Offline status + queued entry sync.
+  // Offline status + queued entry sync. The queue lives in
+  // localStorage (shim.tsx); flush on start, on reconnect, when the
+  // app comes back to the foreground, and every 30s while pending.
   useEffect(() => {
-    const flush = async () => {
+    const refreshPending = () => setPendingItems(offlineQueue());
+    const flush = () => {
+      refreshPending();
       if (!token) return;
-      try {
-        const raw = localStorage.getItem(QUEUE_KEY);
-        const queue = raw ? (JSON.parse(raw) as Record<string, unknown>[]) : [];
-        setPendingCount(queue.length);
-        if (queue.length === 0) return;
-        const remaining: Record<string, unknown>[] = [];
-        for (const item of queue) {
-          try {
-            if (item.type === "khata") {
-              await api.addEntry({ token, partyId: Number(item.partyId), direction: item.direction as "diya" | "liya", amount: Number(item.amount), detail: String(item.detail ?? ""), date: String(item.date), dueDate: String(item.dueDate ?? "") });
-            } else if (item.type === "cash") {
-              await api.addCashEntry({ token, shopId: Number(item.shopId ?? 0), direction: item.direction as "in" | "out", amount: Number(item.amount), detail: String(item.detail ?? ""), date: String(item.date) });
-            }
-          } catch { remaining.push(item); }
-        }
-        localStorage.setItem(QUEUE_KEY, JSON.stringify(remaining));
-        setPendingCount(remaining.length);
-        if (remaining.length < queue.length) void qc.invalidateQueries();
-      } catch { /* ignore */ }
+      setSyncing(true);
+      void flushOfflineQueue(token).then(() => { refreshPending(); setSyncing(false); });
     };
-    const onOnline = () => { setOnline(true); void flush(); };
+    const onOnline = () => { setOnline(true); flush(); };
     const onOffline = () => setOnline(false);
+    const onVisible = () => { if (document.visibilityState === "visible") flush(); };
     window.addEventListener("online", onOnline);
     window.addEventListener("offline", onOffline);
-    void flush();
-    return () => { window.removeEventListener("online", onOnline); window.removeEventListener("offline", onOffline); };
-  }, [token, qc]);
+    window.addEventListener(OFFLINE_EVENT, refreshPending);
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = window.setInterval(() => { if (offlineQueue().length > 0) flush(); }, 30_000);
+    flush();
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener(OFFLINE_EVENT, refreshPending);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.clearInterval(timer);
+    };
+  }, [token]);
+
+  // Optimistic cache patch for newly queued offline adds, so the
+  // entry/customer/invoice is visible (with updated balance) before
+  // it syncs. Items already queued at app start were patched into
+  // the persisted cache when they were created.
+  const seenQueueIds = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (seenQueueIds.current === null) {
+      seenQueueIds.current = new Set(offlineQueue().map((item) => item.qid).filter(Boolean));
+    }
+    const onQueue = () => {
+      const seen = seenQueueIds.current as Set<string>;
+      for (const item of offlineQueue()) {
+        if (!item.qid || seen.has(item.qid)) continue;
+        seen.add(item.qid);
+        patchOfflineCache(qc, token, item);
+      }
+    };
+    window.addEventListener(OFFLINE_EVENT, onQueue);
+    return () => window.removeEventListener(OFFLINE_EVENT, onQueue);
+  }, [qc, token]);
 
   // Local cache so the app keeps showing data offline.
   useEffect(() => {
@@ -5939,7 +6067,7 @@ export function App() {
         const cache: Record<string, unknown> = {};
         for (const query of qc.getQueryCache().getAll()) {
           const key = JSON.stringify(query.queryKey);
-          if (query.state.status === "success" && /dashboard|parties|invoices|stock|cash/.test(key)) {
+          if (query.state.status === "success" && !/customerView|customerBalanceSearch|googleConfig/.test(key)) {
             cache[key] = query.state.data;
           }
         }
@@ -6004,9 +6132,20 @@ export function App() {
       <div id="smartkhata-root" data-theme={appTheme} data-appearance={account?.appearance ?? "system"} data-big-font={account?.bigFont ? "true" : "false"} dir={rtl ? "rtl" : "ltr"} lang={lang} className="sk-app-bg min-h-dvh bg-[var(--bg)] text-[var(--text)]">
         <SafeAreaTopScrim backgroundColor="var(--bg)" />
         <div className="sticky top-0 z-40">
-        {!online && (
+        {(!online || pendingCount > 0) && account && (
           <div className="flex items-center justify-center gap-2 bg-[#92400e] px-4 py-2 text-center text-sm font-semibold text-white">
-            <WifiOff size={16} /> {t("offline")}{pendingCount > 0 ? ` • ${pendingCount}` : ""}
+            <WifiOff size={16} className="shrink-0" />
+            <button type="button" onClick={() => setPendingOpen(true)} className="underline-offset-2 hover:underline">
+              {!online ? t("offline") : "Online"}
+              {pendingCount > 0 ? ` • ${pendingCount} pending sync` : ""}
+            </button>
+            {pendingCount > 0 && (
+              <button type="button" disabled={syncing}
+                onClick={() => { if (!token) return; setSyncing(true); void flushOfflineQueue(token).then(() => { setPendingItems(offlineQueue()); setSyncing(false); }); }}
+                className="flex shrink-0 items-center gap-1 rounded-lg bg-white/20 px-2.5 py-1 text-xs font-bold disabled:opacity-60">
+                <RefreshCw size={13} className={syncing ? "animate-spin" : ""} /> Sync now
+              </button>
+            )}
           </div>
         )}
         </div>
@@ -6072,6 +6211,32 @@ export function App() {
                 ))}
               </div>
             </nav>
+            {pendingOpen && (
+              <Sheet title={`Pending sync (${pendingCount})`} onClose={() => setPendingOpen(false)}>
+                <p className="text-sm text-[var(--dim)]">{t("queuedOffline")}. Ye entries phone mein save hain — internet ate hi khud server par chali jayengi, koi entry gayab nahi hogi.</p>
+                <div className="mt-3 space-y-2">
+                  {pendingItems.map((item) => (
+                    <div key={item.qid ?? `${item.type}-${item.createdAt}`} className="flex items-center justify-between gap-3 rounded-2xl bg-[var(--surface)] px-4 py-3 ring-1 ring-[var(--border)]">
+                      <span className="min-w-0">
+                        <span className="block truncate font-semibold text-[var(--text)]">{pendingLabel(item)}</span>
+                        <span className="block text-xs text-[var(--dim)]">{String(item.args?.date ?? item.date ?? "")}</span>
+                      </span>
+                      {typeof item.args?.amount === "number" && (
+                        <span className="shrink-0 font-bold tabular-nums text-[var(--amber)]">{moneyFmt(item.args.amount as number, currency)}</span>
+                      )}
+                    </div>
+                  ))}
+                  {pendingCount === 0 && <p className="text-sm font-semibold text-[var(--accent)]">Sab sync ho gaya ✓</p>}
+                </div>
+                {pendingCount > 0 && (
+                  <button type="button" disabled={syncing}
+                    onClick={() => { if (!token) return; setSyncing(true); void flushOfflineQueue(token).then(() => { setPendingItems(offlineQueue()); setSyncing(false); }); }}
+                    className={`${primaryBtn} mt-4 disabled:opacity-60`}>
+                    <RefreshCw size={17} className={syncing ? "animate-spin" : ""} /> Sync now
+                  </button>
+                )}
+              </Sheet>
+            )}
             {guideOpen && <WelcomeGuide onClose={closeGuide} />}
             {undoToast && (
               <div className="fixed inset-x-0 bottom-44 z-50 flex justify-center px-4" role="status">
