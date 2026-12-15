@@ -41,7 +41,7 @@ if (process.env.DATABASE_URL && !process.env.DB_HOST) {
   } catch {}
 }
 (async () => {
-  const { start } = await import("./chunk-b4rg1yn3.mjs");
+  const { start } = await import("./chunk-v0q76z2w.mjs");
   await start();
 })().catch((error) => {
   console.error("[SmartKhata] failed to start:", error);

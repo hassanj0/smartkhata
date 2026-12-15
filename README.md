@@ -81,7 +81,7 @@ Web App ki settings mein **Environment Variables** mein ye dalo
    file chal rahi hai, ZIP dobara upload karke Deploy dabao. Login tab par
    **Forgot password?** bhi nazar ana chahiye.
 3. Check karna ho to `https://tumhara-domain/health` kholo —
-   `{"ok":true,"app":"SmartKhata","version":"v2026.12.16","database":"mysql"}`
+   `{"ok":true,"app":"SmartKhata","version":"v2026.12.17","database":"mysql"}`
    ana chahiye.
 
 ## Step 5 — SSL (https) on karo
