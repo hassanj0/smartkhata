@@ -1176,5 +1176,41 @@
    "min": 0,
    "step": 1
   }
+ },
+ "requestPinReset": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  }
+ },
+ "resetAppPin": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "code": {},
+  "newPin": {}
+ },
+ "resetAppPinWithPassword": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "password": {
+   "maxLength": 72,
+   "minLength": 1
+  },
+  "newPin": {}
+ },
+ "resetAppPinWithGoogle": {
+  "token": {
+   "maxLength": 200,
+   "minLength": 10
+  },
+  "credential": {
+   "maxLength": 4000,
+   "minLength": 20
+  },
+  "newPin": {}
  }
 }

@@ -218,6 +218,22 @@ class PdfDoc {
     return s2;
   }
 
+  /* Photo (PNG) of the same document: all pages stitched into one
+     tall image so WhatsApp shows the invoice/khata as a photo too. */
+  async toImageBlob(): Promise<Blob> {
+    const w = PAGE_W * SCALE;
+    const h = PAGE_H * SCALE * this.pages.length;
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    const g = canvas.getContext("2d");
+    if (!g) throw new Error("canvas");
+    g.fillStyle = "#ffffff"; g.fillRect(0, 0, w, h);
+    this.pages.forEach((page, i) => g.drawImage(page, 0, i * PAGE_H * SCALE));
+    return new Promise((resolve, reject) => {
+      canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("photo")), "image/png");
+    });
+  }
+
   async toBlob(title: string): Promise<Blob> {
     const jpegs: Uint8Array[] = [];
     for (let i = 0; i < this.pages.length; i++) {
@@ -374,7 +390,7 @@ function drawTotals(doc: PdfDoc, totals: PdfTotalRow[], accent: string) {
   doc.y = ly + 6;
 }
 
-export async function buildInvoicePdf(d: InvoicePdfData): Promise<Blob> {
+async function buildInvoiceDoc(d: InvoicePdfData): Promise<PdfDoc> {
   const logo = await loadLogo(d.logoSrc);
   const doc = new PdfDoc(d.shopName, d.docTitle, logo);
   doc.startPage(true);
@@ -444,10 +460,20 @@ export async function buildInvoicePdf(d: InvoicePdfData): Promise<Blob> {
   drawPaymentBox(doc, d.paymentTitle, d.paymentLines, d.soft, d.accent);
   doc.ensure(40);
   doc.txt(d.thanks, PAGE_W / 2, doc.y + 22, 16, 700, d.accent, "center");
+  return doc;
+}
+
+export async function buildInvoicePdf(d: InvoicePdfData): Promise<Blob> {
+  const doc = await buildInvoiceDoc(d);
   return doc.toBlob(`${d.shopName} - ${d.docTitle}`);
 }
 
-export async function buildKhataPdf(d: KhataPdfData): Promise<Blob> {
+export async function buildInvoiceImage(d: InvoicePdfData): Promise<Blob> {
+  const doc = await buildInvoiceDoc(d);
+  return doc.toImageBlob();
+}
+
+async function buildKhataDoc(d: KhataPdfData): Promise<PdfDoc> {
   const logo = await loadLogo(d.logoSrc);
   const doc = new PdfDoc(d.shopName, d.docTitle, logo);
   doc.startPage(true);
@@ -508,7 +534,17 @@ export async function buildKhataPdf(d: KhataPdfData): Promise<Blob> {
   drawPaymentBox(doc, d.paymentTitle, d.paymentLines, BRAND_SOFT, BRAND);
   doc.ensure(40);
   doc.txt(d.thanks, PAGE_W / 2, doc.y + 22, 16, 700, BRAND, "center");
+  return doc;
+}
+
+export async function buildKhataPdf(d: KhataPdfData): Promise<Blob> {
+  const doc = await buildKhataDoc(d);
   return doc.toBlob(`${d.shopName} - ${d.docTitle}`);
+}
+
+export async function buildKhataImage(d: KhataPdfData): Promise<Blob> {
+  const doc = await buildKhataDoc(d);
+  return doc.toImageBlob();
 }
 
 /* Share a PDF file through the system share sheet (WhatsApp appears
@@ -613,6 +649,65 @@ export function sharePdfFile(blob: Blob | File, filename: string): Promise<Share
       return { status: "unsupported" as const, reason: name };
     },
   );
+}
+
+export function createPhotoFile(blob: Blob, filename: string): File | null {
+  try {
+    const safe = filename.toLowerCase().endsWith(".png") ? filename : `${filename}.png`;
+    return new File([blob], safe, { type: "image/png", lastModified: Date.now() });
+  } catch { return null; }
+}
+
+/* Share PDF + photo TOGETHER (files only — no text, no title, no
+   link). If this phone refuses a 2-file payload, fall back to the
+   PDF alone so the share never fails completely. */
+export function sharePdfAndPhoto(pdfFile: File, photoFile: File | null): Promise<SharePdfResult & { photoShared: boolean }> {
+  const nav = navigator as Navigator & {
+    canShare?: (data: { files: File[] }) => boolean;
+    share?: (data: { files: File[] }) => Promise<void>;
+  };
+  if (!nav.share) return Promise.resolve({ status: "unsupported", reason: "no-share-api", photoShared: false });
+  const tryShare = (files: File[]): Promise<SharePdfResult> => {
+    const payload = { files };
+    try {
+      if (nav.canShare && !nav.canShare(payload)) {
+        return Promise.resolve({ status: "unsupported", reason: "canShare-files-false" });
+      }
+    } catch (e) {
+      return Promise.resolve({ status: "unsupported", reason: e instanceof Error ? e.name : "canShare" });
+    }
+    let sharing: Promise<void>;
+    try { sharing = nav.share!(payload); } catch (e) {
+      const name = e instanceof Error ? e.name : "share";
+      return Promise.resolve({ status: name === "NotAllowedError" ? "blocked" : "unsupported", reason: name });
+    }
+    return sharing.then(
+      () => ({ status: "shared" as const, reason: "" }),
+      (e: unknown) => {
+        const name = e instanceof Error ? e.name : "share-failed";
+        if (name === "AbortError") return { status: "cancelled" as const, reason: name };
+        if (name === "NotAllowedError" || name === "InvalidStateError") return { status: "blocked" as const, reason: name };
+        return { status: "unsupported" as const, reason: name };
+      },
+    );
+  };
+  if (photoFile && photoFile.size > 0) {
+    // canShare check for both files is synchronous inside the tap.
+    let bothOk = true;
+    try { bothOk = !nav.canShare || nav.canShare({ files: [pdfFile, photoFile] }); } catch { bothOk = false; }
+    if (bothOk) {
+      return tryShare([pdfFile, photoFile]).then((r) => ({ ...r, photoShared: r.status === "shared" }));
+    }
+  }
+  return tryShare([pdfFile]).then((r) => ({ ...r, photoShared: false }));
+}
+
+export async function assertPhotoBlob(blob: Blob): Promise<void> {
+  if (!blob || blob.size < 100) throw new Error(`empty photo (${blob?.size ?? 0} bytes)`);
+  const head = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+  if (!(head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47)) {
+    throw new Error("generated photo is not a PNG");
+  }
 }
 
 /* Click a real anchor for `href`. target="_blank" matters inside the

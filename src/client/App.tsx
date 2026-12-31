@@ -16,7 +16,7 @@ import { LANGUAGES, fill, isLang, langMeta, translate, type DictKey, type ExtraK
 import QRCode from "qrcode";
 import { logoFull, logoMark } from "./logoAssets";
 import { PRIVACY_SECTIONS, PRIVACY_UPDATED, PRIVACY_URL } from "./privacyContent";
-import { assertPdfBlob, blobToBase64, buildInvoicePdf, buildKhataPdf, clickDownloadLink, createPdfFile, downloadBlob, pdfFileShareUnsupportedReason, sharePdfFile } from "./pdfShare";
+import { assertPdfBlob, assertPhotoBlob, blobToBase64, buildInvoiceImage, buildInvoicePdf, buildKhataImage, buildKhataPdf, clickDownloadLink, createPdfFile, createPhotoFile, downloadBlob, pdfFileShareUnsupportedReason, sharePdfAndPhoto, sharePdfFile } from "./pdfShare";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -1133,7 +1133,7 @@ function PrivacyPage({ onClose }: { onClose: () => void }) {
 
 /* Visible build marker: lets the owner confirm a fresh deploy is live
    (login footer). Bump this date on every hosting redeploy. */
-export const APP_VERSION = "v2026.12.17";
+export const APP_VERSION = "v2026.12.22";
 
 function PrivacyFooterLink({ onShowPrivacy }: { onShowPrivacy: () => void }) {
   const { t } = useApp();
@@ -1988,7 +1988,7 @@ function PartyDetail({ token, partyId, account, back, goInvoice, makeInvoice }: 
   useEffect(() => {
     if (!khataKey || !party || !q.data || !can("balances")) return;
     const entries = q.data.entries;
-    pdfShare.prepare(khataKey, () => khataPdfBlob(account, party, entries, "all", t, money, lang), `smartkhata-khata-${pdfSlug(party.name)}.pdf`);
+    pdfShare.prepare(khataKey, () => khataPdfBlob(account, party, entries, "all", t, money, lang), `smartkhata-khata-${pdfSlug(party.name)}.pdf`, () => khataPhotoBlob(account, party, entries, "all", t, money, lang), `smartkhata-khata-${pdfSlug(party.name)}.png`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [khataKey]);
   return (
@@ -2031,9 +2031,11 @@ function PartyDetail({ token, partyId, account, back, goInvoice, makeInvoice }: 
                     cacheKey: khataKey,
                     makePdf: () => khataPdfBlob(account, party, q.data.entries, "all", t, money, lang),
                     filename: `smartkhata-khata-${pdfSlug(party.name)}.pdf`,
+                    makePhoto: () => khataPhotoBlob(account, party, q.data.entries, "all", t, money, lang),
+                    photoFilename: `smartkhata-khata-${pdfSlug(party.name)}.png`,
                     phone: party.phone, dial: countryOf(account.country).dial,
                   })}
-                  onShareRetry={() => pdfShare.prepare(khataKey, () => khataPdfBlob(account, party, q.data.entries, "all", t, money, lang), `smartkhata-khata-${pdfSlug(party.name)}.pdf`)}
+                  onShareRetry={() => pdfShare.prepare(khataKey, () => khataPdfBlob(account, party, q.data.entries, "all", t, money, lang), `smartkhata-khata-${pdfSlug(party.name)}.pdf`, () => khataPhotoBlob(account, party, q.data.entries, "all", t, money, lang), `smartkhata-khata-${pdfSlug(party.name)}.png`)}
                   downloadHref={pdfShare.downloadHrefFor(khataKey)}
                   downloadFilename={`smartkhata-khata-${pdfSlug(party.name)}.pdf`}
                   onDownloadClick={() => pdfShare.markDownloadTapped(khataKey, `smartkhata-khata-${pdfSlug(party.name)}.pdf`)}
@@ -2042,6 +2044,11 @@ function PartyDetail({ token, partyId, account, back, goInvoice, makeInvoice }: 
                     cacheKey: khataKey,
                     makePdf: () => khataPdfBlob(account, party, q.data.entries, "all", t, money, lang),
                     filename: `smartkhata-khata-${pdfSlug(party.name)}.pdf`,
+                  })}
+                  onDownloadPhoto={() => pdfShare.downloadPhoto({
+                    cacheKey: khataKey,
+                    makePhoto: () => khataPhotoBlob(account, party, q.data.entries, "all", t, money, lang),
+                    photoFilename: `smartkhata-khata-${pdfSlug(party.name)}.png`,
                   })}
                 />
               </div>
@@ -2309,12 +2316,12 @@ function shopSubLines(account: Account, t: AppCtx["t"]): string[] {
   ].filter(Boolean);
 }
 
-function invoicePdfBlob(invoice: Invoice, account: Account, t: AppCtx["t"], money: AppCtx["money"], lang: Lang): Promise<Blob> {
+function invoicePdfData(invoice: Invoice, account: Account, t: AppCtx["t"], money: AppCtx["money"], lang: Lang) {
   const th = themeOf(invoice.theme);
   const due = invoice.total - invoice.paid;
   const taxLabel = taxLabelOf(account, t);
   const vatAmount = ((invoice.subtotal - invoice.discount) * invoice.taxPercent) / 100;
-  return buildInvoicePdf({
+  return {
     logoSrc: logoMark,
     shopName: account.shopName,
     shopSubLines: shopSubLines(account, t),
@@ -2346,7 +2353,13 @@ function invoicePdfBlob(invoice: Invoice, account: Account, t: AppCtx["t"], mone
     paymentLines: paymentLines(account, t),
     thanks: t("thanks"),
     head: th.head, headText: th.headText, accent: th.accent, soft: th.soft,
-  });
+  };
+}
+function invoicePdfBlob(invoice: Invoice, account: Account, t: AppCtx["t"], money: AppCtx["money"], lang: Lang): Promise<Blob> {
+  return buildInvoicePdf(invoicePdfData(invoice, account, t, money, lang));
+}
+function invoicePhotoBlob(invoice: Invoice, account: Account, t: AppCtx["t"], money: AppCtx["money"], lang: Lang): Promise<Blob> {
+  return buildInvoiceImage(invoicePdfData(invoice, account, t, money, lang));
 }
 
 function khataStatementData(entries: PartyEntry[], range: "month" | "all") {
@@ -2361,11 +2374,11 @@ function khataStatementData(entries: PartyEntry[], range: "month" | "all") {
   return { shown, opening, totalGave, totalReceived };
 }
 
-function khataPdfBlob(account: Account, party: PartyInfo, entries: PartyEntry[], range: "month" | "all", t: AppCtx["t"], money: AppCtx["money"], lang: Lang): Promise<Blob> {
+function khataPdfData(account: Account, party: PartyInfo, entries: PartyEntry[], range: "month" | "all", t: AppCtx["t"], money: AppCtx["money"], lang: Lang) {
   const { shown, opening, totalGave, totalReceived } = khataStatementData(entries, range);
   const balLabel = (b: number) => (b > 0 ? t("toReceive") : b < 0 ? t("toPay") : t("settled"));
   const balText = (b: number) => `${b < 0 ? "−" : ""}${money(Math.abs(b))}`;
-  return buildKhataPdf({
+  return {
     logoSrc: logoMark,
     shopName: account.shopName,
     shopSubLines: shopSubLines(account, t),
@@ -2396,7 +2409,13 @@ function khataPdfBlob(account: Account, party: PartyInfo, entries: PartyEntry[],
     paymentTitle: t("paymentDetails"),
     paymentLines: paymentLines(account, t),
     thanks: t("thanks"),
-  });
+  };
+}
+function khataPdfBlob(account: Account, party: PartyInfo, entries: PartyEntry[], range: "month" | "all", t: AppCtx["t"], money: AppCtx["money"], lang: Lang): Promise<Blob> {
+  return buildKhataPdf(khataPdfData(account, party, entries, range, t, money, lang));
+}
+function khataPhotoBlob(account: Account, party: PartyInfo, entries: PartyEntry[], range: "month" | "all", t: AppCtx["t"], money: AppCtx["money"], lang: Lang): Promise<Blob> {
+  return buildKhataImage(khataPdfData(account, party, entries, range, t, money, lang));
 }
 
 type PdfShareNoteData = { msg: string; waUrl?: string; pdfUrl?: string; filename?: string; kind?: "info" | "error" | "success" } | null;
@@ -2408,19 +2427,38 @@ type PdfShareNoteData = { msg: string; waUrl?: string; pdfUrl?: string; filename
    sheet (WhatsApp with the PDF attached) synchronously. Keys are
    content signatures, so a changed invoice/khata never reuses a
    stale PDF. */
-const pdfCache = new Map<string, { promise: Promise<Blob>; blob: Blob | null; file: File | null }>();
+const pdfCache = new Map<string, { promise: Promise<Blob>; blob: Blob | null; file: File | null; photoBlob: Blob | null; photoFile: File | null; photoPromise: Promise<Blob> | null }>();
 
-function preparePdf(cacheKey: string, makePdf: () => Promise<Blob>, filename?: string): Promise<Blob> {
+function preparePhoto(cacheKey: string, makePhoto?: () => Promise<Blob>, photoFilename?: string): Promise<Blob> | null {
+  const entry = pdfCache.get(cacheKey);
+  if (!entry || !makePhoto) return entry?.photoPromise ?? null;
+  if (!entry.photoPromise) {
+    entry.photoPromise = Promise.resolve().then(makePhoto).then(async (blob) => {
+      await assertPhotoBlob(blob);
+      entry.photoBlob = blob;
+      if (photoFilename) entry.photoFile = createPhotoFile(blob, photoFilename);
+      return blob;
+    }).catch((e: unknown) => { entry.photoPromise = null; throw e; });
+    void entry.photoPromise.catch(() => { /* photo is best-effort; PDF share still works */ });
+  } else if (photoFilename && entry.photoBlob && !entry.photoFile) {
+    entry.photoFile = createPhotoFile(entry.photoBlob, photoFilename);
+  }
+  return entry.photoPromise;
+}
+
+function preparePdf(cacheKey: string, makePdf: () => Promise<Blob>, filename?: string, makePhoto?: () => Promise<Blob>, photoFilename?: string): Promise<Blob> {
   const existing = pdfCache.get(cacheKey);
   if (existing) {
-    // Backfill the cached File if this caller knows the filename and
-    // an earlier caller did not.
     if (filename && existing.blob && !existing.file) existing.file = createPdfFile(existing.blob, filename);
+    void preparePhoto(cacheKey, makePhoto, photoFilename);
     return existing.promise;
   }
-  const entry: { promise: Promise<Blob>; blob: Blob | null; file: File | null } = {
+  const entry: { promise: Promise<Blob>; blob: Blob | null; file: File | null; photoBlob: Blob | null; photoFile: File | null; photoPromise: Promise<Blob> | null } = {
     blob: null,
     file: null,
+    photoBlob: null,
+    photoFile: null,
+    photoPromise: null,
     promise: Promise.resolve()
       .then(makePdf)
       .then(async (blob) => {
@@ -2434,6 +2472,7 @@ function preparePdf(cacheKey: string, makePdf: () => Promise<Blob>, filename?: s
       .catch((e: unknown) => { pdfCache.delete(cacheKey); throw e; }),
   };
   pdfCache.set(cacheKey, entry);
+  void preparePhoto(cacheKey, makePhoto, photoFilename);
   // Keep only the most recent few PDFs in memory.
   while (pdfCache.size > 6) {
     const oldest = pdfCache.keys().next().value;
@@ -2457,6 +2496,7 @@ const khataPdfCacheKey = (account: Account, party: PartyInfo, entries: PartyEntr
 
 type PdfShareArgs = {
   cacheKey: string; makePdf: () => Promise<Blob>; filename: string;
+  makePhoto?: () => Promise<Blob>; photoFilename?: string;
   phone: string; dial: string;
 };
 
@@ -2526,11 +2566,12 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
      File itself exists — it does NOT wait for (and never depends on)
      the server-link upload, which now runs in the background only
      for the Download button / true no-file-share fallback. */
-  const prepare = (cacheKey: string, makePdf: () => Promise<Blob>, filename?: string) => {
+  const prepare = (cacheKey: string, makePdf: () => Promise<Blob>, filename?: string, makePhoto?: () => Promise<Blob>, photoFilename?: string) => {
     if (!cacheKey || !filename) return;
     preparedKeyRef.current = cacheKey;
     const cached = pdfCache.get(cacheKey);
     if (cached?.blob) {
+      void preparePhoto(cacheKey, makePhoto, photoFilename);
       if (!cached.file) cached.file = createPdfFile(cached.blob, filename);
       setPrepared({ cacheKey, filename, state: "ready", pdfUrl: pdfUrlCache.get(cacheKey)?.url ?? null });
       setNote({ msg: t("pdfReadyShare"), kind: "success" });
@@ -2545,7 +2586,7 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
     setNote({ msg: t("pdfPreparing"), kind: "info" });
     void (async () => {
       try {
-        const blob = await preparePdf(cacheKey, makePdf, filename);
+        const blob = await preparePdf(cacheKey, makePdf, filename, makePhoto, photoFilename);
         if (preparedKeyRef.current !== cacheKey) return;
         setPrepared({ cacheKey, filename, state: "ready", pdfUrl: pdfUrlCache.get(cacheKey)?.url ?? null });
         setNote({ msg: t("pdfReadyShare"), kind: "success" });
@@ -2586,7 +2627,7 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
       // build it now and ask for one more tap once ready — never
       // share a link just because generation had not finished.
       setNote({ msg: t("pdfPreparing"), kind: "info" });
-      prepare(args.cacheKey, args.makePdf, args.filename);
+      prepare(args.cacheKey, args.makePdf, args.filename, args.makePhoto, args.photoFilename);
       return;
     }
     if (entry && !entry.file) entry.file = createPdfFile(blob, args.filename);
@@ -2597,7 +2638,12 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
       return;
     }
     setNote({ msg: t("pdfShared"), kind: "success" });
-    void sharePdfFile(file, args.filename).then((result) => {
+    const photoFile = entry?.photoFile ?? (entry?.photoBlob && args.photoFilename ? createPhotoFile(entry.photoBlob, args.photoFilename) : null);
+    if (entry && photoFile) entry.photoFile = photoFile;
+    const sharePromise = file instanceof File
+      ? sharePdfAndPhoto(file, photoFile)
+      : sharePdfFile(file, args.filename);
+    void sharePromise.then((result) => {
       if (result.status === "shared" || result.status === "cancelled") return;
       if (result.status === "blocked") {
         // Gesture was refused this once; the File stays cached, so
@@ -2692,7 +2738,9 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
         finish();
         return;
       }
-      void sharePdfFile(file, args.filename)
+      void preparePhoto(args.cacheKey, args.makePhoto, args.photoFilename)?.catch(() => null);
+      const readyPhoto = entry?.photoFile ?? null;
+      void (file instanceof File ? sharePdfAndPhoto(file, readyPhoto) : sharePdfFile(file, args.filename))
         .then((result) => {
           if (result.status === "shared") { setNote({ msg: t("pdfShared"), kind: "success" }); return; }
           if (result.status === "cancelled") return;
@@ -2711,14 +2759,19 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
     // is truly unsupported on this device.
     void (async () => {
       try {
-        const blob = await preparePdf(args.cacheKey, args.makePdf, args.filename);
+        const blob = await preparePdf(args.cacheKey, args.makePdf, args.filename, args.makePhoto, args.photoFilename);
         void uploadPdfForUrl(args.cacheKey, blob, args.filename);
+        // Wait briefly for the photo so both files go together; if it
+        // is slow/fails, share the PDF alone rather than nothing.
+        const photoPromise = pdfCache.get(args.cacheKey)?.photoPromise;
+        if (photoPromise) await Promise.race([photoPromise.catch(() => null), new Promise((r) => setTimeout(r, 4000))]);
         const file = pdfCache.get(args.cacheKey)?.file ?? blob;
         if (pdfFileShareUnsupportedReason(file, args.filename)) {
           shareFallback(args, blob, "unsupported");
           return;
         }
-        const result = await sharePdfFile(file, args.filename);
+        const photoFile = pdfCache.get(args.cacheKey)?.photoFile ?? null;
+        const result = file instanceof File ? await sharePdfAndPhoto(file, photoFile) : await sharePdfFile(file, args.filename);
         if (result.status === "shared") { setNote({ msg: t("pdfShared"), kind: "success" }); return; }
         if (result.status === "cancelled") return;
         if (result.status === "blocked") { setNote({ msg: t("pdfReadyShare"), kind: "info" }); return; }
@@ -2768,8 +2821,27 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
       .catch((e: unknown) => setNote({ msg: t("pdfFailed", { reason: errReason(e) }), kind: "error" }))
       .finally(() => { downloadingRef.current = false; setDownloading(false); });
   };
+  const downloadPhoto = (args: { cacheKey: string; makePhoto: () => Promise<Blob>; photoFilename: string }) => {
+    const doIt = (blob: Blob) => {
+      const started = downloadBlob(blob, args.photoFilename);
+      setNote({
+        msg: started ? t("pdfDownloadStarted", { name: args.photoFilename }) : t("pdfFailed", { reason: "download-blocked" }),
+        filename: args.photoFilename, kind: started ? "success" : "error",
+      });
+    };
+    const ready = pdfCache.get(args.cacheKey)?.photoBlob ?? null;
+    if (ready) { doIt(ready); return; }
+    // Ensure a cache entry exists, then build the photo.
+    if (!pdfCache.has(args.cacheKey)) {
+      pdfCache.set(args.cacheKey, { promise: Promise.resolve(new Blob()), blob: null, file: null, photoBlob: null, photoFile: null, photoPromise: null });
+    }
+    const promise = preparePhoto(args.cacheKey, args.makePhoto, args.photoFilename);
+    if (!promise) return;
+    setNote({ msg: t("pdfPreparing"), kind: "info" });
+    void promise.then(doIt).catch((e: unknown) => setNote({ msg: t("pdfFailed", { reason: errReason(e) }), kind: "error" }));
+  };
   return {
-    busy, downloading, note, prepare, share, download,
+    busy, downloading, note, prepare, share, download, downloadPhoto,
     downloadHrefFor, preparedStateFor, shareTap, markDownloadTapped,
   };
 }
@@ -2810,7 +2882,7 @@ function PdfShareNote({ note }: { note: PdfShareNoteData }) {
    the pre-built PDF File directly via navigator.share({files}) —
    no link, no words. It stays disabled ("Preparing PDF…") until
    the File is cached, and becomes a retry after a failure. */
-function PdfActionRow({ shareState, onShareClick, onShareRetry, downloadHref, downloadFilename, onDownloadClick, onDownload, downloadBusy }: {
+function PdfActionRow({ shareState, onShareClick, onShareRetry, downloadHref, downloadFilename, onDownloadClick, onDownload, downloadBusy, onDownloadPhoto }: {
   shareState: "preparing" | "ready" | "failed";
   onShareClick: () => void;
   onShareRetry: () => void;
@@ -2819,11 +2891,13 @@ function PdfActionRow({ shareState, onShareClick, onShareRetry, downloadHref, do
   onDownloadClick: () => void;
   onDownload: () => void;
   downloadBusy: boolean;
+  onDownloadPhoto?: () => void;
 }) {
   const { t } = useApp();
   const shareCls = "flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-[#1faa55] px-2 py-3 text-center font-semibold leading-tight text-white disabled:opacity-50";
   const downloadCls = "flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-[var(--surface-alt)] px-2 py-3 text-center font-semibold leading-tight text-[var(--accent)] ring-1 ring-[var(--border)] disabled:opacity-50";
   return (
+    <div className="space-y-3">
     <div dir="ltr" className="grid grid-cols-2 gap-3">
       <button type="button" disabled={shareState === "preparing"} aria-disabled={shareState === "preparing"}
         onClick={shareState === "failed" ? onShareRetry : onShareClick} aria-label={t("shareWhatsApp")} className={shareCls}>
@@ -2838,6 +2912,12 @@ function PdfActionRow({ shareState, onShareClick, onShareRetry, downloadHref, do
           <Download size={18} className="shrink-0" /> {downloadBusy ? t("pdfPreparing") : t("downloadPdf")}
         </button>
       )}
+    </div>
+    {onDownloadPhoto && (
+      <button type="button" onClick={onDownloadPhoto} aria-label={t("downloadPhoto")} className={`${downloadCls} w-full`}>
+        <Download size={18} className="shrink-0" /> {t("downloadPhoto")}
+      </button>
+    )}
     </div>
   );
 }
@@ -2863,12 +2943,13 @@ const PAPER: Record<PaperWidth, { previewWidth: string; pageSize: string; margin
 const isThermal = (w: PaperWidth) => w === "80" || w === "58";
 const PRINT_WIDTH_KEY = "smartkhata-print-width";
 
-function PrintSheet({ title, pdfTitle, pdfLines, pdfFilename, extraControls, makePdf, pdfCacheKey, wa, onClose, children }: {
+function PrintSheet({ title, pdfTitle, pdfLines, pdfFilename, extraControls, makePdf, makePhoto, pdfCacheKey, wa, onClose, children }: {
   title: string; pdfTitle: string; pdfLines: string[]; pdfFilename: string;
   extraControls?: ReactNode; onClose: () => void;
   /* Proper designed PDF (same layout as print) + WhatsApp PDF share,
      when the document supports it (invoice, khata statement). */
   makePdf?: () => Promise<Blob>;
+  makePhoto?: () => Promise<Blob>;
   pdfCacheKey?: string;
   wa?: { phone: string; dial: string };
   children: (width: PaperWidth) => ReactNode;
@@ -2879,7 +2960,7 @@ function PrintSheet({ title, pdfTitle, pdfLines, pdfFilename, extraControls, mak
   // tap can share the file directly inside the tap gesture.
   useEffect(() => {
     if (!makePdf || !wa || !pdfCacheKey) return;
-    pdfShare.prepare(pdfCacheKey, makePdf, pdfFilename);
+    pdfShare.prepare(pdfCacheKey, makePdf, pdfFilename, makePhoto, pdfFilename.replace(/\.pdf$/i, ".png"));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pdfCacheKey]);
   const doDownload = () => {
@@ -2935,13 +3016,14 @@ function PrintSheet({ title, pdfTitle, pdfLines, pdfFilename, extraControls, mak
             <>
               <PdfActionRow
                 shareState={pdfShare.preparedStateFor(pdfCacheKey)}
-                onShareClick={pdfShare.shareTap({ cacheKey: pdfCacheKey, makePdf, filename: pdfFilename, phone: wa.phone, dial: wa.dial })}
-                onShareRetry={() => pdfShare.prepare(pdfCacheKey, makePdf, pdfFilename)}
+                onShareClick={pdfShare.shareTap({ cacheKey: pdfCacheKey, makePdf, filename: pdfFilename, makePhoto, photoFilename: pdfFilename.replace(/\.pdf$/i, ".png"), phone: wa.phone, dial: wa.dial })}
+                onShareRetry={() => pdfShare.prepare(pdfCacheKey, makePdf, pdfFilename, makePhoto, pdfFilename.replace(/\.pdf$/i, ".png"))}
                 downloadHref={pdfShare.downloadHrefFor(pdfCacheKey)}
                 downloadFilename={pdfFilename}
                 onDownloadClick={() => pdfShare.markDownloadTapped(pdfCacheKey, pdfFilename)}
                 downloadBusy={pdfShare.downloading}
                 onDownload={doDownload}
+                onDownloadPhoto={makePhoto ? () => pdfShare.downloadPhoto({ cacheKey: pdfCacheKey, makePhoto, photoFilename: pdfFilename.replace(/\.pdf$/i, ".png") }) : undefined}
               />
               <button type="button" onClick={doPrint} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 font-bold text-[var(--accent-ink)]"><Printer size={18} /> {t("print")}</button>
             </>
@@ -3029,7 +3111,7 @@ function InvoicePrint({ invoice, account, onClose }: { invoice: Invoice; account
   return (
     <PrintSheet title={`${t("printInvoice")} #${invoice.number}`} pdfTitle={`${account.shopName} - ${t("invoice")} #${invoice.number}`}
       pdfLines={pdfLines} pdfFilename={`smartkhata-invoice-${invoice.number}.pdf`} onClose={onClose}
-      makePdf={() => invoicePdfBlob(invoice, account, t, money, lang)}
+      makePdf={() => invoicePdfBlob(invoice, account, t, money, lang)} makePhoto={() => invoicePhotoBlob(invoice, account, t, money, lang)}
       pdfCacheKey={invoicePdfCacheKey(invoice, account, lang)}
       wa={{ phone: invoice.customerPhone, dial: countryOf(account.country).dial }}>
       {(width) => (
@@ -3120,7 +3202,7 @@ function KhataStatementPrint({ account, party, entries, onClose }: {
   return (
     <PrintSheet title={t("printStatement")} pdfTitle={`${account.shopName} - ${t("khataStatement")}`}
       pdfLines={pdfLines} pdfFilename={`smartkhata-khata-${pdfSlug(party.name)}.pdf`} onClose={onClose}
-      makePdf={() => khataPdfBlob(account, party, entries, range, t, money, lang)}
+      makePdf={() => khataPdfBlob(account, party, entries, range, t, money, lang)} makePhoto={() => khataPhotoBlob(account, party, entries, range, t, money, lang)}
       pdfCacheKey={khataPdfCacheKey(account, party, entries, range, lang)}
       wa={{ phone: party.phone, dial: countryOf(account.country).dial }}
       extraControls={(
@@ -3280,7 +3362,7 @@ function InvoiceView({ token, invoice, account, back }: { token: string; invoice
   // the Share tap shares the file directly — no link, no async gap.
   const invoiceKey = invoicePdfCacheKey(invoice, account, lang);
   useEffect(() => {
-    pdfShare.prepare(invoiceKey, () => invoicePdfBlob(invoice, account, t, money, lang), `smartkhata-invoice-${invoice.number}.pdf`);
+    pdfShare.prepare(invoiceKey, () => invoicePdfBlob(invoice, account, t, money, lang), `smartkhata-invoice-${invoice.number}.pdf`, () => invoicePhotoBlob(invoice, account, t, money, lang), `smartkhata-invoice-${invoice.number}.png`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [invoiceKey]);
   const updatePaid = useMutation({ mutationFn: (paid: number) => api.updateInvoicePaid({ token, invoiceId: invoice.id, paid }), onSuccess: () => { void qc.invalidateQueries(); setPaidInput(""); back(); }, onError: (e) => setError(errMsg(e, t("wrong"))) });
@@ -3358,9 +3440,11 @@ function InvoiceView({ token, invoice, account, back }: { token: string; invoice
           cacheKey: invoiceKey,
           makePdf: () => invoicePdfBlob(invoice, account, t, money, lang),
           filename: `smartkhata-invoice-${invoice.number}.pdf`,
+          makePhoto: () => invoicePhotoBlob(invoice, account, t, money, lang),
+          photoFilename: `smartkhata-invoice-${invoice.number}.png`,
           phone: invoice.customerPhone, dial: countryOf(account.country).dial,
         })}
-        onShareRetry={() => pdfShare.prepare(invoiceKey, () => invoicePdfBlob(invoice, account, t, money, lang), `smartkhata-invoice-${invoice.number}.pdf`)}
+        onShareRetry={() => pdfShare.prepare(invoiceKey, () => invoicePdfBlob(invoice, account, t, money, lang), `smartkhata-invoice-${invoice.number}.pdf`, () => invoicePhotoBlob(invoice, account, t, money, lang), `smartkhata-invoice-${invoice.number}.png`)}
         downloadHref={pdfShare.downloadHrefFor(invoiceKey)}
         downloadFilename={`smartkhata-invoice-${invoice.number}.pdf`}
         onDownloadClick={() => pdfShare.markDownloadTapped(invoiceKey, `smartkhata-invoice-${invoice.number}.pdf`)}
@@ -3369,6 +3453,11 @@ function InvoiceView({ token, invoice, account, back }: { token: string; invoice
           cacheKey: invoiceKey,
           makePdf: () => invoicePdfBlob(invoice, account, t, money, lang),
           filename: `smartkhata-invoice-${invoice.number}.pdf`,
+        })}
+        onDownloadPhoto={() => pdfShare.downloadPhoto({
+          cacheKey: invoiceKey,
+          makePhoto: () => invoicePhotoBlob(invoice, account, t, money, lang),
+          photoFilename: `smartkhata-invoice-${invoice.number}.png`,
         })}
       />
       <PdfShareNote note={pdfShare.note} />
@@ -4472,6 +4561,11 @@ function Dues({ token, account, goParty }: { token: string; account: Account; go
                   return khataPdfBlob(account, r.party, r.entries, "all", t, money, lang);
                 },
                 filename: `smartkhata-khata-${pdfSlug(d.partyName)}.pdf`,
+                makePhoto: async () => {
+                  const r = await api.getParty({ token, partyId: d.partyId });
+                  return khataPhotoBlob(account, r.party, r.entries, "all", t, money, lang);
+                },
+                photoFilename: `smartkhata-khata-${pdfSlug(d.partyName)}.png`,
                 phone: d.phone, dial: countryOf(account.country).dial,
               })}
               className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-[#1faa55] px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
@@ -5726,6 +5820,11 @@ function WelcomeGuide({ onClose }: { onClose: () => void }) {
   );
 }
 
+function maskEmailClient(email: string): string {
+  const [local = "", domain = ""] = email.split("@");
+  return `${local.slice(0, 2)}${"*".repeat(Math.max(3, local.length - 2))}@${domain}`;
+}
+
 function PinLock({ token, account, onUnlock, onLogout }: {
   token: string; account: Account; onUnlock: () => void; onLogout: () => void;
 }) {
@@ -5733,9 +5832,26 @@ function PinLock({ token, account, onUnlock, onLogout }: {
   const [pin, setPin] = useState("");
   const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [mode, setMode] = useState<"lock" | "forgot">("lock");
+  const [method, setMethod] = useState<"email" | "password" | "google">("email");
+  const [newPin, setNewPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [code, setCode] = useState("");
+  const [acctPassword, setAcctPassword] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+  const [emailHint, setEmailHint] = useState(() => maskEmailClient(account.email));
+  const [codeSent, setCodeSent] = useState(false);
   const verify = useMutation({
     mutationFn: (value: string) => api.verifyAppPin({ token, pin: value }),
-    onSuccess: (r) => { if (r.ok) onUnlock(); else { setError(t("wrongPin")); setPin(""); } },
+    onSuccess: (r) => {
+      if (r.ok) onUnlock();
+      else {
+        setError(r.lockedSeconds > 0
+          ? fill(t("pinLockedNote"), { minutes: String(Math.max(1, Math.ceil(r.lockedSeconds / 60))) })
+          : t("wrongPin"));
+        setPin("");
+      }
+    },
     onError: () => { setError(t("wrongPin")); setPin(""); },
   });
   const press = (k: string) => {
@@ -5746,6 +5862,138 @@ function PinLock({ token, account, onUnlock, onLogout }: {
     setPin(next);
     if (next.length === 4) verify.mutate(next);
   };
+  const validNewPin = () => {
+    if (!/^\d{4}$/.test(newPin)) { setError(t("newPin")); return false; }
+    if (newPin !== confirmPin) { setError(t("pinMismatch")); return false; }
+    setError(null);
+    return true;
+  };
+  const resetDone = () => { setError(null); setNotice(t("pinResetDone")); onUnlock(); };
+  const requestCode = useMutation({
+    mutationFn: () => api.requestPinReset({ token }),
+    onSuccess: (r) => {
+      setEmailHint(r.emailHint);
+      setError(null);
+      if (r.configured) {
+        setCodeSent(true);
+        setNotice(fill(t("pinCodeSentNote"), { email: r.emailHint }));
+      } else {
+        setCodeSent(false);
+        setMethod("password");
+        setNotice(t("pinEmailOffNote"));
+      }
+    },
+    onError: (e) => setError(errMsg(e, t("wrong"))),
+  });
+  const resetWithCode = useMutation({
+    mutationFn: () => api.resetAppPin({ token, code, newPin }),
+    onSuccess: resetDone,
+    onError: (e) => setError(errMsg(e, t("codeWrongExpired"))),
+  });
+  const resetWithPassword = useMutation({
+    mutationFn: () => api.resetAppPinWithPassword({ token, password: acctPassword, newPin }),
+    onSuccess: resetDone,
+    onError: (e) => setError(errMsg(e, t("wrong"))),
+  });
+  const resetWithGoogle = useMutation({
+    mutationFn: (credential: string) => api.resetAppPinWithGoogle({ token, credential, newPin }),
+    onSuccess: resetDone,
+    onError: (e) => setError(errMsg(e, t("wrong"))),
+  });
+  const busy = requestCode.isPending || resetWithCode.isPending
+    || resetWithPassword.isPending || resetWithGoogle.isPending;
+
+  if (mode === "forgot") {
+    return (
+      <div className="mx-auto flex w-full max-w-md flex-col px-6 pb-10 pt-8">
+        <div className="flex flex-col items-center text-center">
+          <BrandMark size={72} />
+          <BrandWordmark className="brand-wordmark-ink mt-3 text-lg" />
+          <h1 className="font-display mt-1 flex items-center gap-2 text-2xl font-extrabold text-[var(--text)]">
+            <Lock size={20} className="text-[var(--dim)]" /> {t("forgotPinTitle")}
+          </h1>
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            {fill(t("forgotPinText"), { email: emailHint })}
+          </p>
+        </div>
+        {notice && (
+          <p role="status" className="mt-4 rounded-xl bg-[var(--green-bg)] px-3 py-2.5 text-sm font-semibold text-[var(--text)]">{notice}</p>
+        )}
+        <div className="mt-4"><ErrorNote text={error} /></div>
+        <form className="mt-4 flex flex-col gap-3" onSubmit={(e) => {
+          e.preventDefault();
+          if (!validNewPin()) return;
+          if (method === "email") {
+            if (!codeSent) requestCode.mutate();
+            else resetWithCode.mutate();
+          } else if (method === "password") resetWithPassword.mutate();
+        }}>
+          <Field label={t("newPin")}>
+            <PasswordInput {...FIELDS.resetAppPin.newPin} aria-label={t("newPin")} className={inputCls}
+              inputMode="numeric" autoComplete="off" value={newPin}
+              onChange={(e) => setNewPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+              placeholder={t("newPin")} required />
+          </Field>
+          <Field label={t("confirmPin")}>
+            <PasswordInput aria-label={t("confirmPin")} className={inputCls}
+              inputMode="numeric" autoComplete="off" value={confirmPin}
+              onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+              placeholder={t("confirmPin")} required />
+          </Field>
+          <div className="grid grid-cols-3 gap-2" role="group" aria-label={t("forgotPinTitle")}>
+            {([
+              ["email", t("pinUseEmailCode")],
+              ["password", t("pinUsePassword")],
+              ["google", t("pinUseGoogle")],
+            ] as const).map(([m, label]) => (
+              <button key={m} type="button" aria-pressed={method === m}
+                onClick={() => { setMethod(m); setError(null); }}
+                className={`rounded-xl px-2 py-2.5 text-xs font-bold ring-1 ${method === m ? "bg-[var(--accent)] text-[var(--accent-ink)] ring-[var(--accent)]" : "bg-[var(--surface)] text-[var(--text)] ring-[var(--border)]"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {method === "email" && codeSent && (
+            <Field label={t("resetCode")}>
+              <input {...FIELDS.resetAppPin.code} aria-label={t("resetCode")} className={inputCls}
+                type="text" inputMode="numeric" autoComplete="one-time-code" dir="ltr" value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                placeholder="123456" required />
+            </Field>
+          )}
+          {method === "password" && (
+            <Field label={t("password")}>
+              <PasswordInput {...FIELDS.resetAppPinWithPassword.password} aria-label={t("password")}
+                className={inputCls} autoComplete="current-password" value={acctPassword}
+                onChange={(e) => setAcctPassword(e.target.value)} placeholder={t("password")} required />
+            </Field>
+          )}
+          {method === "google" ? (
+            <GoogleSignInButton busy={busy} onCredential={(credential) => {
+              if (validNewPin()) resetWithGoogle.mutate(credential);
+            }} />
+          ) : (
+            <button type="submit" className={primaryBtn} disabled={busy}>
+              {busy ? t("wait") : method === "email" && !codeSent ? t("sendCode") : t("pinResetBtn")}
+            </button>
+          )}
+          {method === "email" && codeSent && (
+            <button type="button" disabled={busy} onClick={() => requestCode.mutate()}
+              className="text-sm font-semibold text-[var(--accent)]">{t("resendCode")}</button>
+          )}
+        </form>
+        <button type="button" onClick={() => { setMode("lock"); setError(null); setNotice(null); }}
+          className="mt-6 flex items-center justify-center gap-1 font-semibold text-[var(--accent)]">
+          {t("pinBackToLock")}
+        </button>
+        <button type="button" onClick={onLogout}
+          className="mt-3 flex items-center justify-center gap-1 font-semibold text-[var(--red)]">
+          <LogOut size={16} /> {t("logout")}
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto flex w-full max-w-md flex-col items-center px-6 pb-10 pt-8 text-center">
       <BrandMark size={84} />
@@ -5773,10 +6021,13 @@ function PinLock({ token, account, onUnlock, onLogout }: {
           </button>
         ))}
       </div>
-      <button type="button" onClick={onLogout} className="mt-6 flex items-center gap-1 font-semibold text-[var(--red)]"><LogOut size={16} /> {t("logout")}</button>
+      <button type="button" onClick={() => { setMode("forgot"); setError(null); setPin(""); }}
+        className="mt-6 font-semibold text-[var(--accent)]">{t("forgotPin")}</button>
+      <button type="button" onClick={onLogout} className="mt-3 flex items-center gap-1 font-semibold text-[var(--red)]"><LogOut size={16} /> {t("logout")}</button>
     </div>
   );
 }
+
 
 /* ------------------------- Offline optimistic cache ------------------------ */
 
