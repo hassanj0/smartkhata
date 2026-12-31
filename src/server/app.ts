@@ -116,7 +116,7 @@ async function initDb(): Promise<any> {
     for (const statement of ddlStatements(true)) await pool.query(statement);
     // Upgrade path: databases created before Google login gain the
     // new accounts columns (fresh databases already have them).
-    for (const [col, def] of [["google_sub", "VARCHAR(255) NOT NULL DEFAULT ''"], ["profile_complete", "INT NOT NULL DEFAULT 1"]] as const) {
+    for (const [col, def] of [["google_sub", "VARCHAR(255) NOT NULL DEFAULT ''"], ["profile_complete", "INT NOT NULL DEFAULT 1"], ["app_pin_attempts", "INT NOT NULL DEFAULT 0"], ["app_pin_locked_until", "INT NOT NULL DEFAULT 0"]] as const) {
       const [rows] = await pool.query(
         "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'accounts' AND COLUMN_NAME = ?", [col]);
       if (!(rows as unknown[]).length) await pool.query(`ALTER TABLE \`accounts\` ADD COLUMN \`${col}\` ${def}`);
@@ -152,6 +152,8 @@ async function initDb(): Promise<any> {
     const cols = (raw.prepare("PRAGMA table_info(accounts)").all() as { name: string }[]).map((r) => r.name);
     if (!cols.includes("google_sub")) raw.exec("ALTER TABLE accounts ADD COLUMN google_sub TEXT NOT NULL DEFAULT ''");
     if (!cols.includes("profile_complete")) raw.exec("ALTER TABLE accounts ADD COLUMN profile_complete INTEGER NOT NULL DEFAULT 1");
+    if (!cols.includes("app_pin_attempts")) raw.exec("ALTER TABLE accounts ADD COLUMN app_pin_attempts INTEGER NOT NULL DEFAULT 0");
+    if (!cols.includes("app_pin_locked_until")) raw.exec("ALTER TABLE accounts ADD COLUMN app_pin_locked_until INTEGER NOT NULL DEFAULT 0");
     const cashCols = (raw.prepare("PRAGMA table_info(cash_entries)").all() as { name: string }[]).map((r) => r.name);
     if (!cashCols.includes("expense_category")) raw.exec("ALTER TABLE cash_entries ADD COLUMN expense_category TEXT NOT NULL DEFAULT ''");
     if (!cashCols.includes("expense_title")) raw.exec("ALTER TABLE cash_entries ADD COLUMN expense_title TEXT NOT NULL DEFAULT ''");
@@ -231,12 +233,17 @@ async function inferenceComplete(prompt: string, opts: any): Promise<any> {
   for (const image of opts?.images ?? []) {
     parts.push({ inline_data: { mime_type: image.mimeType, data: image.dataBase64 } });
   }
-  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({ contents: [{ parts }] }),
-  });
-  if (!res.ok) throw new Error(`Gemini request failed (${res.status})`);
+  let res: Response | null = null;
+  for (const model of ["gemini-2.5-flash", "gemini-2.0-flash"]) {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({ contents: [{ parts }] }),
+      signal: AbortSignal.timeout(30000),
+    });
+    if (res.ok || res.status !== 404) break;
+  }
+  if (!res || !res.ok) throw new Error(`Gemini request failed (${res?.status ?? 0})`);
   const data: any = await res.json();
   const text = data.candidates?.[0]?.content?.parts?.map((p: any) => p.text ?? "").join("") ?? "";
   const cleaned = text.replace(/```json|```/g, "").trim();
@@ -355,7 +362,7 @@ export async function start() {
       }
 
       if (url.pathname === "/health") {
-        return sendJson(res, 200, { ok: true, app: "SmartKhata", version: "v2026.12.17", database: useMysql ? "mysql" : "sqlite" });
+        return sendJson(res, 200, { ok: true, app: "SmartKhata", version: "v2026.12.22", database: useMysql ? "mysql" : "sqlite" });
       }
 
       if (req.method === "POST" && (url.pathname === "/actions" || url.pathname === "/api/actions")) {

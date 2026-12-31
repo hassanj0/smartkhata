@@ -90,19 +90,63 @@ const COUNTRY_DEFAULTS: Record<string, { currency: string; taxRate: number; name
 };
 const LANG_NAMES: Record<string,string> = {en:"English","roman-ur":"Roman Urdu (Urdu in Latin script)",ur:"Urdu script",ar:"Arabic",hi:"Hindi",bn:"Bengali",pa:"Punjabi",ps:"Pashto",sd:"Sindhi",fa:"Persian (Farsi)",tr:"Turkish",ms:"Malay",id:"Indonesian",fr:"French",es:"Spanish",pt:"Portuguese",zh:"Chinese",ru:"Russian",de:"German"};
 
-async function geminiGenerate(key: string, prompt: string, image?: {dataBase64:string;mimeType:string}): Promise<string> {
+export class GeminiError extends Error {
+  status: number;
+  constructor(status: number, message: string) { super(message); this.status = status; }
+}
+const GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"];
+async function geminiGenerate(key: string, prompt: string, image?: {dataBase64:string;mimeType:string}, timeoutMs = 30000): Promise<string> {
   const parts: unknown[] = [{ text: prompt }];
   if (image) parts.push({ inline_data: { mime_type: image.mimeType, data: image.dataBase64 } });
-  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({ contents: [{ parts }] }),
-  });
-  if (!res.ok) throw new Error(`Gemini request failed (${res.status})`);
-  const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
-  const text = data.candidates?.[0]?.content?.parts?.map((x) => x.text ?? "").join("") ?? "";
-  if (!text.trim()) throw new Error("Gemini returned no text");
-  return text.trim();
+  let lastError: Error = new Error("Gemini request failed");
+  for (const model of GEMINI_MODELS) {
+    let res: Response;
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+        body: JSON.stringify({ contents: [{ parts }] }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (e) {
+      throw new GeminiError(0, e instanceof Error && e.name === "TimeoutError" ? "Gemini timed out" : "Gemini could not be reached");
+    }
+    if (res.ok) {
+      const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
+      const text = data.candidates?.[0]?.content?.parts?.map((x) => x.text ?? "").join("") ?? "";
+      if (!text.trim()) throw new GeminiError(200, "Gemini returned no text");
+      return text.trim();
+    }
+    // Read Google's reason (never the key) so quota / invalid-key /
+    // model problems can be told apart and shown plainly.
+    let detail = "";
+    try {
+      const body = (await res.json()) as { error?: { message?: string; status?: string } };
+      detail = body.error?.status || body.error?.message || "";
+    } catch { /* ignore */ }
+    lastError = new GeminiError(res.status, `Gemini request failed (${res.status})${detail ? `: ${detail}` : ""}`);
+    // Only a missing/renamed model is worth trying the next model for.
+    if (res.status !== 404) throw lastError;
+  }
+  throw lastError;
+}
+/* Plain-language reason Gemini could not answer, for the owner. */
+function geminiProblemNote(e: unknown, language: string): string {
+  const status = e instanceof GeminiError ? e.status : 0;
+  const roman = language === "roman-ur";
+  if (status === 400 || status === 401 || status === 403) {
+    return roman
+      ? "Note: Gemini key sahi nahi lag rahi — owner Profile > Owner: Gemini API Key mein nayi sahi key paste karein. Tab tak basic jawab mil raha hai."
+      : "Note: the Gemini key does not look valid — the owner should paste a fresh correct key in Profile > Owner: Gemini API Key. Basic answers meanwhile.";
+  }
+  if (status === 429) {
+    return roman
+      ? "Note: Gemini ki free limit abhi poori hai, thodi der baad dobara try karein. Tab tak basic jawab mil raha hai."
+      : "Note: Gemini's free quota is used up right now; try again later. Basic answers meanwhile.";
+  }
+  return roman
+    ? "Note: Gemini abhi jawab nahi de saka, is liye basic jawab diya hai."
+    : "Note: Gemini could not answer right now, so here is a basic answer.";
 }
 function extractJson(text: string): unknown {
   const cleaned = text.replace(/```json|```/g, "").trim();
@@ -312,12 +356,72 @@ const AI_LIMIT_MSG: Record<string, string> = {
   ar: "لقد استخدمت حد الذكاء الاصطناعي لليوم (50 طلباً). حاول مرة أخرى غداً — دفترك وفواتيرك يعملان كالمعتاد.",
 };
 const AI_SETUP_MSG: Record<string, string> = {
-  en: "AI is being set up. Please try again shortly.",
-  "roman-ur": "AI abhi set up ho raha hai. Thodi der baad dobara try karein.",
-  ur: "AI ابھی سیٹ اپ ہو رہا ہے۔ تھوڑی دیر بعد دوبارہ کوشش کریں۔",
-  ar: "يتم إعداد الذكاء الاصطناعي الآن. حاول مرة أخرى بعد قليل.",
+  en: "Full AI (Gemini) is not connected yet — the owner needs to paste a Gemini API key once in Profile > Owner: Gemini API Key. Basic answers from your khata data still work: try asking who owes you money, total receivable/payable, or pending invoices.",
+  "roman-ur": "Full AI (Gemini) abhi connect nahi hua — owner ko ek dafa Profile > Owner: Gemini API Key mein Gemini key paste karni hai. Tab tak khata data se basic jawab milte rahenge: maslan kis ne kitna dena hai, kul lena/dena, ya pending invoices poochhein.",
+  ur: "مکمل AI (Gemini) ابھی منسلک نہیں — مالک کو ایک بار Profile > Owner: Gemini API Key میں کلید لگانی ہے۔ تب تک کھاتہ ڈیٹا سے بنیادی جواب ملتے رہیں گے۔",
+  ar: "الذكاء الكامل (Gemini) غير متصل بعد — يحتاج المالك إلى لصق مفتاح Gemini مرة واحدة في Profile > Owner: Gemini API Key. الإجابات الأساسية من بياناتك تعمل الآن.",
 };
 const aiMsg = (map: Record<string, string>, language: string) => map[language] ?? map.en ?? "";
+
+/* Built-in assistant: answers straight from the account's real data
+   with NO Gemini key needed, so AI never looks "broken" while the
+   owner key is pending or Gemini is down/quota-limited. */
+function builtInAnswer(opts: {
+  question: string; language: string; currency: string; today: string;
+  parties: { id: number; name: string; kind: string }[];
+  balance: Map<number, number>;
+  entries: { partyId: number; direction: string; amount: number; detail: string; date: string }[];
+  invoices: { number: number; date: string; customerName: string; total: number; paid: number }[];
+}): string | null {
+  const q = opts.question.toLowerCase();
+  const roman = opts.language === "roman-ur" || /\b(kitna|kis|kaun|lena|dena|udhaar|baqaya|aaj|kul|batao|hai)\b/.test(q);
+  const money = (n: number) => `${opts.currency} ${Math.round(Math.abs(n)).toLocaleString("en-US")}`;
+  const withBal = opts.parties.map((p) => ({ ...p, bal: opts.balance.get(p.id) ?? 0 }));
+  const debtors = withBal.filter((p) => p.bal > 0).sort((a, b) => b.bal - a.bal);
+  const creditors = withBal.filter((p) => p.bal < 0).sort((a, b) => a.bal - b.bal);
+  const totalLena = debtors.reduce((s, p) => s + p.bal, 0);
+  const totalDena = creditors.reduce((s, p) => s - p.bal, 0);
+  const pending = opts.invoices.filter((i) => i.total - i.paid > 0);
+  const pendingTotal = pending.reduce((s, i) => s + (i.total - i.paid), 0);
+  // A named party in the question wins.
+  const named = withBal.find((p) => p.name.trim().length >= 3 && q.includes(p.name.trim().toLowerCase()));
+  if (named) {
+    if (named.bal > 0) return roman ? `${named.name} ne aap ko ${money(named.bal)} dene hain (lena hai).` : `${named.name} owes you ${money(named.bal)}.`;
+    if (named.bal < 0) return roman ? `Aap ne ${named.name} ko ${money(named.bal)} dene hain (dena hai).` : `You owe ${named.name} ${money(named.bal)}.`;
+    return roman ? `${named.name} ka balance zero hai — hisaab barabar hai.` : `${named.name}'s balance is zero — all settled.`;
+  }
+  const list = (rows: typeof debtors, emptyEn: string, emptyRoman: string) =>
+    rows.length ? rows.slice(0, 10).map((p) => `• ${p.name}: ${money(p.bal)}`).join("\n") : (roman ? emptyRoman : emptyEn);
+  if (/(invoice|bill|baqaya|pending|unpaid)/.test(q)) {
+    if (!pending.length) return roman ? "Koi pending invoice nahi hai — sab paid hain. ✅" : "No pending invoices — all paid. ✅";
+    const lines = pending.slice(0, 10).map((i) => `• Invoice #${i.number} ${i.customerName}: ${money(i.total - i.paid)} baqaya`).join("\n");
+    return roman ? `Pending invoices kul ${money(pendingTotal)}:\n${lines}` : `Pending invoices total ${money(pendingTotal)}:\n${lines}`;
+  }
+  if (/(mujhe|maine|aap ne|payable|kis ko dena|kisko dena|supplier ko)/.test(q) && !/(kis ne|kaun|kon)/.test(q)) {
+    return roman ? `Kul dena hai: ${money(totalDena)}\n${list(creditors, "", "Kisi ko kuch nahi dena.")}`
+      : `Total payable: ${money(totalDena)}\n${list(creditors, "You owe nobody.", "")}`;
+  }
+  if (/(lena|receive|udhaar|owes|debtors|kis ne|kaun|kon)/.test(q)) {
+    return roman ? `Kul lena hai: ${money(totalLena)}\n${list(debtors, "", "Kisi par udhaar nahi hai.")}`
+      : `Total receivable: ${money(totalLena)}\n${list(debtors, "Nobody owes you anything.", "")}`;
+  }
+  if (/(aaj|today|sale|bikri)/.test(q)) {
+    const todayEntries = opts.entries.filter((e) => e.date === opts.today);
+    const gave = todayEntries.filter((e) => e.direction === "diya").reduce((s, e) => s + e.amount, 0);
+    const received = todayEntries.filter((e) => e.direction === "liya").reduce((s, e) => s + e.amount, 0);
+    const todayInvoices = opts.invoices.filter((i) => i.date === opts.today);
+    const sale = todayInvoices.reduce((s, i) => s + i.total, 0);
+    return roman
+      ? `Aaj (${opts.today}): invoice sale ${money(sale)} (${todayInvoices.length} invoice), khata mein diya ${money(gave)}, liya ${money(received)}.`
+      : `Today (${opts.today}): invoice sales ${money(sale)} (${todayInvoices.length} invoices), khata gave ${money(gave)}, received ${money(received)}.`;
+  }
+  if (/(summary|hisaab|hisab|total|kul|balance|report|status)/.test(q)) {
+    return roman
+      ? `Kul lena hai: ${money(totalLena)} (${debtors.length} log)\nKul dena hai: ${money(totalDena)} (${creditors.length} log)\nPending invoices: ${money(pendingTotal)} (${pending.length})`
+      : `Total receivable: ${money(totalLena)} (${debtors.length} people)\nTotal payable: ${money(totalDena)} (${creditors.length} people)\nPending invoices: ${money(pendingTotal)} (${pending.length})`;
+  }
+  return null;
+}
 
 // Gate for every Gemini-backed AI call (assistant, voice, bill photo).
 // Returns the shared key to use, or why Gemini cannot be used:
@@ -445,6 +549,16 @@ const RESET_CODE_TTL_MS = 15 * 60 * 1000;
 const RESET_MAX_PER_HOUR = 5;
 const RESET_COOLDOWN_MS = 60 * 1000;
 const RESET_MAX_ATTEMPTS = 5;
+// App PIN lock brute-force guard: 5 wrong PIN/password tries lock
+// PIN entry for 5 minutes (forgot-PIN email/Google paths still work).
+const PIN_MAX_ATTEMPTS = 5;
+const PIN_LOCK_SECONDS = 5 * 60;
+
+function maskEmail(email: string): string {
+  const [local = "", domain = ""] = email.split("@");
+  const head = local.slice(0, 2);
+  return `${head}${"*".repeat(Math.max(3, local.length - 2))}@${domain}`;
+}
 
 function timingSafeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
@@ -1792,20 +1906,30 @@ getEmailConfig: defineAction({
       if (!gate.key && gate.reason === "limit") {
         return { answer: aiMsg(AI_LIMIT_MSG, args.language) };
       }
-      try {
-        if (gate.key) {
-          try { return { answer: await geminiGenerate(gate.key, prompt) }; } catch { /* fall back to built-in */ }
+      const basic = () => builtInAnswer({
+        question: args.question, language: args.language, currency: account.currency,
+        today: args.today, parties, balance, entries, invoices,
+      });
+      if (gate.key) {
+        try {
+          return { answer: await geminiGenerate(gate.key, prompt) };
+        } catch (e) {
+          const b = basic();
+          return { answer: b ? `${b}\n\n${geminiProblemNote(e, args.language)}` : geminiProblemNote(e, args.language) };
         }
+      }
+      // No owner key yet (or demo): built-in data answers first, so
+      // the assistant is useful today; setup note only when the
+      // question needs full Gemini.
+      const b = basic();
+      if (b) return { answer: b };
+      try {
         const result = await ctx.inference.complete(prompt, {
           schema: z.object({ answer: z.string() }),
         });
         return { answer: result.answer };
       } catch {
-        return {
-          answer: !gate.key && gate.reason === "no-key"
-            ? aiMsg(AI_SETUP_MSG, args.language)
-            : "Sorry, the AI assistant could not answer right now. Please try again shortly.",
-        };
+        return { answer: aiMsg(AI_SETUP_MSG, args.language) };
       }
     },
   }),
@@ -1864,6 +1988,23 @@ getEmailConfig: defineAction({
       if (!account.isOwner) throw new Error("Only the app owner can change the Gemini API key.");
       if (args.key && (args.key.length < 10 || /\s/.test(args.key))) {
         throw new Error("That does not look like a valid API key. Please paste the full key.");
+      }
+      if (args.key) {
+        // Test the key with Google before saving, so a wrong/expired
+        // key is caught here with a plain message instead of AI
+        // silently failing later. The key itself is never logged.
+        try {
+          await geminiGenerate(args.key, "Reply with exactly: OK", undefined, 15000);
+        } catch (e) {
+          const status = e instanceof GeminiError ? e.status : 0;
+          if (status === 400 || status === 401 || status === 403) {
+            throw new Error("This Gemini key was rejected by Google (invalid or expired). Please create a fresh key in Google AI Studio and paste that one — nothing was saved.");
+          }
+          if (status === 429) {
+            throw new Error("This Gemini key's free quota is used up right now. Wait a while and save again, or use a fresh key — nothing was saved.");
+          }
+          throw new Error("The Gemini key could not be verified right now (Google did not answer). Please check internet and try saving again — nothing was saved.");
+        }
       }
       const db = ctx.db<typeof schema>();
       const existing = await db.select().from(schema.appSettings)
@@ -2564,15 +2705,47 @@ getEmailConfig: defineAction({
       let parsed: z.infer<typeof schemaOut>;
       const gate = await aiGate(ctx, account);
       if (!gate.key && gate.reason === "limit") throw new Error(aiMsg(AI_LIMIT_MSG, args.language));
+      const builtInParse = (): z.infer<typeof schemaOut> | null => {
+        const text = args.text;
+        const amountMatch = text.replace(/,/g, "").match(/(\d+(?:\.\d+)?)\s*(hazaar|hazar|thousand|lakh|lac)?/i);
+        if (!amountMatch) return null;
+        let amount = Number(amountMatch[1]);
+        const unit = (amountMatch[2] || "").toLowerCase();
+        if (unit === "hazaar" || unit === "hazar" || unit === "thousand") amount *= 1000;
+        if (unit === "lakh" || unit === "lac") amount *= 100000;
+        if (!(amount > 0)) return null;
+        const lower = text.toLowerCase();
+        const received = /(liya|mila|received|wapas|payment aayi|payment ayi|jama)/.test(lower);
+        const gave = /(diya|udhaar|udhar|gave|credit|baqi)/.test(lower);
+        const direction = received && !gave ? "liya" as const : "diya" as const;
+        const known = parties.find((p) => p.name.trim().length >= 3 && lower.includes(p.name.trim().toLowerCase()));
+        let partyName = known?.name ?? "";
+        if (!partyName) {
+          const m = text.match(/^\s*([A-Za-z][A-Za-z ]{1,40}?)\s+(ko|ne|se|from|to)\b/i);
+          partyName = m ? m[1].trim() : "";
+        }
+        if (!partyName) return null;
+        return { partyName, amount, direction, detail: text.trim().slice(0, 120) };
+      };
       if (gate.key) {
         try {
           const text = await geminiGenerate(gate.key, `${prompt}\nReply with ONLY a JSON object: {"partyName":"...","amount":0,"direction":"diya","detail":"..."}`);
           parsed = schemaOut.parse(extractJson(text));
-        } catch {
-          parsed = await ctx.inference.complete(prompt, { schema: schemaOut });
+        } catch (e) {
+          const b = builtInParse();
+          if (b) parsed = b;
+          else throw new Error(geminiProblemNote(e, args.language));
         }
       } else {
-        parsed = await ctx.inference.complete(prompt, { schema: schemaOut });
+        const b = builtInParse();
+        if (b) parsed = b;
+        else {
+          try {
+            parsed = await ctx.inference.complete(prompt, { schema: schemaOut });
+          } catch {
+            throw new Error(aiMsg(AI_SETUP_MSG, args.language));
+          }
+        }
       }
       const match = parties.find((p) => p.name.trim().toLowerCase() === parsed.partyName.trim().toLowerCase());
       return { partyName: parsed.partyName, partyId: match?.id ?? null, amount: parsed.amount, direction: parsed.direction, detail: parsed.detail };
@@ -2594,9 +2767,15 @@ getEmailConfig: defineAction({
         try {
           const text = await geminiGenerate(gate.key, `${prompt}\nReply with ONLY a JSON object: {"customerName":"...","items":[{"name":"...","qty":1,"rate":0}],"total":0,"note":"..."}`, { dataBase64: args.dataBase64, mimeType: args.mimeType });
           return schemaOut.parse(extractJson(text));
-        } catch { /* fall back */ }
+        } catch (e) {
+          throw new Error(geminiProblemNote(e, args.language));
+        }
       }
-      return await ctx.inference.complete(prompt, { schema: schemaOut, images: [{ dataBase64: args.dataBase64, mimeType: args.mimeType as "image/jpeg" | "image/png" }] });
+      try {
+        return await ctx.inference.complete(prompt, { schema: schemaOut, images: [{ dataBase64: args.dataBase64, mimeType: args.mimeType as "image/jpeg" | "image/png" }] });
+      } catch {
+        throw new Error(aiMsg(AI_SETUP_MSG, args.language));
+      }
     },
   }),
 
@@ -2609,20 +2788,183 @@ getEmailConfig: defineAction({
       const db = ctx.db<typeof schema>();
       const salt = args.pin ? crypto.randomUUID() : "";
       const appPinHash = args.pin ? await sha256(`${salt}:${args.pin}`) : "";
-      const updated = await db.update(schema.accounts).set({ appPinHash, appPinSalt: salt }).where(eq(schema.accounts.id, account.id)).returning();
+      const updated = await db.update(schema.accounts)
+        .set({ appPinHash, appPinSalt: salt, appPinAttempts: 0, appPinLockedUntil: 0 })
+        .where(eq(schema.accounts.id, account.id)).returning();
       ctx.invalidateQueries();
       return { account: await accountOut(ctx, updated[0] ?? account) };
     },
   }),
 
   verifyAppPin: defineAction({
-    description: "Verify the 4-digit app PIN to unlock the app.",
+    description: "Verify the 4-digit app PIN to unlock the app. Five wrong tries lock PIN entry for 5 minutes (lockedSeconds says how long is left); Forgot PIN email/Google recovery still works during the lock.",
     request: z.object({ token: tokenField, pin: z.string().regex(/^\d{4}$/) }),
-    response: z.object({ ok: z.boolean() }),
+    response: z.object({ ok: z.boolean(), lockedSeconds: z.number() }),
     async handler(ctx, args) {
       const account = await requireAccount(ctx, args.token);
-      if (!account.appPinHash) return { ok: true };
-      return { ok: (await sha256(`${account.appPinSalt}:${args.pin}`)) === account.appPinHash };
+      if (!account.appPinHash) return { ok: true, lockedSeconds: 0 };
+      const nowSec = Math.floor(Date.now() / 1000);
+      const lockedUntil = account.appPinLockedUntil ?? 0;
+      if (lockedUntil > nowSec) return { ok: false, lockedSeconds: lockedUntil - nowSec };
+      const ok = timingSafeEqual(await sha256(`${account.appPinSalt}:${args.pin}`), account.appPinHash);
+      const db = ctx.db<typeof schema>();
+      if (ok) {
+        if ((account.appPinAttempts ?? 0) > 0 || lockedUntil) {
+          await db.update(schema.accounts).set({ appPinAttempts: 0, appPinLockedUntil: 0 })
+            .where(eq(schema.accounts.id, account.id));
+        }
+        return { ok: true, lockedSeconds: 0 };
+      }
+      const attempts = (account.appPinAttempts ?? 0) + 1;
+      const lock = attempts >= PIN_MAX_ATTEMPTS;
+      await db.update(schema.accounts)
+        .set({ appPinAttempts: lock ? 0 : attempts, appPinLockedUntil: lock ? nowSec + PIN_LOCK_SECONDS : 0 })
+        .where(eq(schema.accounts.id, account.id));
+      return { ok: false, lockedSeconds: lock ? PIN_LOCK_SECONDS : 0 };
+    },
+  }),
+
+  requestPinReset: defineAction({
+    description: "Forgot PIN step 1 (signed-in account, PIN lock screen): email a 6-digit code (valid 15 minutes, hashed, 60-second cooldown, max 5 per hour) to the account's own email so the user can set a new app PIN. configured=false means the owner has not set up email yet — the app then offers account-password or Google verification instead. The old PIN is never shown or emailed.",
+    request: z.object({ token: tokenField }),
+    response: z.object({ ok: z.boolean(), configured: z.boolean(), emailHint: z.string() }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const emailHint = maskEmail(account.email);
+      const config = await emailConfig(ctx);
+      if (!emailConfigured(config)) return { ok: true, configured: false, emailHint };
+      const db = ctx.db<typeof schema>();
+      const now = Date.now();
+      const recent = (await db.select().from(schema.pinResets)
+        .where(eq(schema.pinResets.accountId, account.id))
+        .orderBy(desc(schema.pinResets.id))).slice(0, 20);
+      const lastHour = recent.filter((r) => now - new Date(r.createdAt).getTime() < 60 * 60 * 1000);
+      const latest = recent[0];
+      if (lastHour.length >= RESET_MAX_PER_HOUR
+          || (latest && now - new Date(latest.createdAt).getTime() < RESET_COOLDOWN_MS)) {
+        return { ok: true, configured: true, emailHint };
+      }
+      await db.update(schema.pinResets).set({ usedAt: new Date(now) })
+        .where(eq(schema.pinResets.accountId, account.id));
+      const code = String((crypto.getRandomValues(new Uint32Array(1))[0] ?? 0) % 1_000_000).padStart(6, "0");
+      const inserted = await db.insert(schema.pinResets).values({
+        accountId: account.id, email: account.email,
+        codeHash: await sha256(`pin:${account.id}:${code}`),
+        expiresAt: new Date(now + RESET_CODE_TTL_MS),
+      }).returning();
+      try {
+        await sendEmail(ctx, account.email, account.name, "Your SmartKhata PIN reset code",
+          `Assalam-o-Alaikum ${account.name},\n\nYour SmartKhata app PIN reset code is: ${code}\n\nIt works for 15 minutes and can be used once to set a new app PIN. It does not change your account password.\n\nIf you did not ask for this, ignore this email — your PIN stays unchanged.\n\n— SmartKhata`);
+      } catch {
+        const row = inserted[0];
+        if (row) await db.update(schema.pinResets).set({ usedAt: new Date() })
+          .where(eq(schema.pinResets.id, row.id));
+      }
+      return { ok: true, configured: true, emailHint };
+    },
+  }),
+
+  resetAppPin: defineAction({
+    description: "Forgot PIN step 2: verify the emailed 6-digit code and set a new 4-digit app PIN. Wrong/expired codes get one generic error; max 5 attempts per code. This only changes the app PIN lock, never the account password or staff PINs.",
+    request: z.object({
+      token: tokenField,
+      code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code from your email."),
+      newPin: z.string().regex(/^\d{4}$/, "PIN must be exactly 4 digits."),
+    }),
+    response: z.object({ ok: z.boolean(), account: accountShape }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const generic = new Error("That code is wrong or has expired. Please request a new code.");
+      const row = (await db.select().from(schema.pinResets)
+        .where(eq(schema.pinResets.accountId, account.id))
+        .orderBy(desc(schema.pinResets.id)).limit(1))[0];
+      if (!row || !row.codeHash || row.usedAt
+          || new Date(row.expiresAt).getTime() <= Date.now()
+          || row.attempts >= RESET_MAX_ATTEMPTS) {
+        throw generic;
+      }
+      const hash = await sha256(`pin:${account.id}:${args.code}`);
+      if (!timingSafeEqual(hash, row.codeHash)) {
+        const attempts = row.attempts + 1;
+        await db.update(schema.pinResets)
+          .set({ attempts, ...(attempts >= RESET_MAX_ATTEMPTS ? { usedAt: new Date() } : {}) })
+          .where(eq(schema.pinResets.id, row.id));
+        throw generic;
+      }
+      await db.update(schema.pinResets).set({ usedAt: new Date() })
+        .where(eq(schema.pinResets.accountId, account.id));
+      const salt = crypto.randomUUID();
+      const updated = await db.update(schema.accounts)
+        .set({ appPinHash: await sha256(`${salt}:${args.newPin}`), appPinSalt: salt, appPinAttempts: 0, appPinLockedUntil: 0 })
+        .where(eq(schema.accounts.id, account.id)).returning();
+      ctx.invalidateQueries();
+      return { ok: true, account: await accountOut(ctx, updated[0] ?? account) };
+    },
+  }),
+
+  resetAppPinWithPassword: defineAction({
+    description: "Forgot PIN fallback (email not set up, or user prefers it): verify the account password and set a new 4-digit app PIN. Wrong passwords share the PIN lockout counter (5 wrong tries lock PIN entry for 5 minutes). Google-only accounts have no usable password — they use the email code or Google verification.",
+    request: z.object({
+      token: tokenField,
+      password: z.string().min(1).max(72),
+      newPin: z.string().regex(/^\d{4}$/, "PIN must be exactly 4 digits."),
+    }),
+    response: z.object({ ok: z.boolean(), account: accountShape }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const nowSec = Math.floor(Date.now() / 1000);
+      if ((account.appPinLockedUntil ?? 0) > nowSec) {
+        throw new Error("Too many wrong tries. Please wait a few minutes, or use the email code / Google option.");
+      }
+      const hash = await sha256(`${account.salt}:${args.password}`);
+      if (!timingSafeEqual(hash, account.passwordHash)) {
+        const attempts = (account.appPinAttempts ?? 0) + 1;
+        const lock = attempts >= PIN_MAX_ATTEMPTS;
+        await db.update(schema.accounts)
+          .set({ appPinAttempts: lock ? 0 : attempts, appPinLockedUntil: lock ? nowSec + PIN_LOCK_SECONDS : 0 })
+          .where(eq(schema.accounts.id, account.id));
+        throw new Error("That password is wrong. Please try again, or use the email code / Google option.");
+      }
+      const salt = crypto.randomUUID();
+      const updated = await db.update(schema.accounts)
+        .set({ appPinHash: await sha256(`${salt}:${args.newPin}`), appPinSalt: salt, appPinAttempts: 0, appPinLockedUntil: 0 })
+        .where(eq(schema.accounts.id, account.id)).returning();
+      ctx.invalidateQueries();
+      return { ok: true, account: await accountOut(ctx, updated[0] ?? account) };
+    },
+  }),
+
+  resetAppPinWithGoogle: defineAction({
+    description: "Forgot PIN fallback: verify a fresh Google sign-in for this same account (linked Google account, or verified Google email matching the account email) and set a new 4-digit app PIN.",
+    request: z.object({
+      token: tokenField,
+      credential: z.string().trim().min(20).max(4000),
+      newPin: z.string().regex(/^\d{4}$/, "PIN must be exactly 4 digits."),
+    }),
+    response: z.object({ ok: z.boolean(), account: accountShape }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const clientId = await appGoogleClientId(ctx);
+      if (!clientId) throw new Error("Google login is not set up yet. Please use the email code or your account password.");
+      const profile = await verifyGoogleIdToken(args.credential, clientId);
+      const sameGoogle = Boolean(account.googleSub) && profile.sub === account.googleSub;
+      const sameEmail = !account.googleSub && profile.email === account.email;
+      if (!sameGoogle && !sameEmail) {
+        throw new Error("That Google account does not match this SmartKhata account. Please use the email code or your account password.");
+      }
+      const db = ctx.db<typeof schema>();
+      const salt = crypto.randomUUID();
+      const updated = await db.update(schema.accounts)
+        .set({
+          appPinHash: await sha256(`${salt}:${args.newPin}`), appPinSalt: salt,
+          appPinAttempts: 0, appPinLockedUntil: 0,
+          ...(sameEmail ? { googleSub: profile.sub } : {}),
+        })
+        .where(eq(schema.accounts.id, account.id)).returning();
+      ctx.invalidateQueries();
+      return { ok: true, account: await accountOut(ctx, updated[0] ?? account) };
     },
   }),
 

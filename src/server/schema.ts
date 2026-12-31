@@ -26,7 +26,8 @@ export const TABLE_SPECS = {
     ["jazzcash", "jazzcash", "varchar:100", ""], ["bankDetails", "bank_details", "varchar:1000", ""],
     ["appearance", "appearance", "varchar:20", "system"], ["cardTheme", "card_theme", "varchar:50", "emerald-gold"],
     ["bigFont", "big_font", "int", 0], ["appPinHash", "app_pin_hash", "varchar:255", ""],
-    ["appPinSalt", "app_pin_salt", "varchar:255", ""], ["isDemo", "is_demo", "int", 0],
+    ["appPinSalt", "app_pin_salt", "varchar:255", ""], ["appPinAttempts", "app_pin_attempts", "int", 0],
+    ["appPinLockedUntil", "app_pin_locked_until", "int", 0], ["isDemo", "is_demo", "int", 0],
     ["isTest", "is_test", "int", 0], ["guideSeen", "guide_seen", "int", 0],
     ["googleSub", "google_sub", "varchar:255", ""], ["profileComplete", "profile_complete", "int", 1],
     ["createdAt", "created_at", "ts"],
@@ -36,6 +37,12 @@ export const TABLE_SPECS = {
     ["createdAt", "created_at", "ts"],
   ]],
   passwordResets: ["password_resets", [
+    ["id", "id", "id"], ["accountId", "account_id", "int", 0],
+    ["email", "email", "varchar:255"], ["codeHash", "code_hash", "varchar:255", ""],
+    ["expiresAt", "expires_at", "ts"], ["attempts", "attempts", "int", 0],
+    ["usedAt", "used_at", "tsNull"], ["createdAt", "created_at", "ts"],
+  ]],
+  pinResets: ["pin_resets", [
     ["id", "id", "id"], ["accountId", "account_id", "int", 0],
     ["email", "email", "varchar:255"], ["codeHash", "code_hash", "varchar:255", ""],
     ["expiresAt", "expires_at", "ts"], ["attempts", "attempts", "int", 0],
@@ -186,6 +193,7 @@ const tables = useMysql
 export const accounts = tables.accounts;
 export const sessions = tables.sessions;
 export const passwordResets = tables.passwordResets;
+export const pinResets = tables.pinResets;
 export const parties = tables.parties;
 export const khataEntries = tables.khataEntries;
 export const invoices = tables.invoices;

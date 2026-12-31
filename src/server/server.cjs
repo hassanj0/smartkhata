@@ -11,13 +11,8 @@
  * chunk-*.mjs files). Dynamic import() loads it from CommonJS on
  * Node 20 and 22; app.mjs loads .env / DB settings first, then starts
  * listening on process.env.PORT. Do not delete app.mjs / chunk-*.mjs.
- *
- * NOTE: this copy lives in src/server/, so its import is
- * ../../app.mjs. The copy that Hostinger actually loads is the
- * identical file at the repo root, server.cjs, whose import is
- * ./app.mjs. Keep both in sync.
  */
-import("../../app.mjs").catch((error) => {
+import("./app.mjs").catch((error) => {
   console.error("[SmartKhata] failed to start:", error);
   process.exit(1);
 });
