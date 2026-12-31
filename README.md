@@ -2,14 +2,14 @@
 
 Ye wohi SmartKhata app hai (khata, invoice, customer system, 28 units + custom
 unit, bilkul free — No registration fee • No monthly subscription,
-sab features sab users ke liye khule, WhatsApp par PDF share, Logo 1, Forgot Password (email code) + welcome email, aur Gmail se
+sab features sab users ke liye khule, WhatsApp par PDF share, Logo 1, Forgot Password (email code) + Forgot PIN (email code / account password / Google) + welcome email, aur Gmail se
 "Continue with Google" signup/login). Login ke baad Customer Balance View mein
 customer ka **naam likh kar** (ya number/code) balance dekh sakte ho — baghair
 login ke sirf customer code chalta hai. **Daily Expense** (roz ka kharcha)
 date-wise add hota hai aur Cash Out mein aik hi dafa count hota hai. Koi Try Demo
 nahi, koi POS nahi.
 
-ZIP ke andar app pehle se bani hui hai (`public/` + `server.cjs`). Hostinger par
+ZIP ke andar app pehle se bani hui hai (`public/` + `server.js`). Hostinger par
 sirf upload + settings karni hain, code build nahi karna.
 
 > **Zaroori baat:** Ye nayi hosting par fresh database se shuru hogi. Muse
@@ -43,7 +43,7 @@ sirf upload + settings karni hain, code build nahi karna.
 4. **Upload ZIP** choose karke `SmartKhata-Hostinger-Deploy.zip` upload karo.
 5. **Node.js version:** 20 ya 22 select karo (22 best hai).
 6. Settings mein ye rakho:
-   - **Start command / Entry file:** `server.cjs` (ya `npm start`)
+   - **Start command / Entry file:** `server.js` (ya `npm start`)
    - **Build command:** khali chhoro — app prebuilt hai. Agar lazmi mange to
      `npm run build` likh do, wo sirf message print karta hai.
    - **Output / root folder:** khali / default (ZIP ki root hi app hai).
@@ -77,11 +77,11 @@ Web App ki settings mein **Environment Variables** mein ye dalo
 2. Browser mein apna domain kholo. SmartKhata login screen aani chahiye,
    upar "No registration fee • No monthly subscription" likha hoga.
    **Nayi file confirm karne ke liye login screen ke sab se neeche
-   `SmartKhata v2026.12.15` likha ana chahiye** — agar ye na aye to purani
+   `SmartKhata v2026.12.22` likha ana chahiye** — agar ye na aye to purani
    file chal rahi hai, ZIP dobara upload karke Deploy dabao. Login tab par
    **Forgot password?** bhi nazar ana chahiye.
 3. Check karna ho to `https://tumhara-domain/health` kholo —
-   `{"ok":true,"app":"SmartKhata","version":"v2026.12.17","database":"mysql"}`
+   `{"ok":true,"app":"SmartKhata","version":"v2026.12.22","database":"mysql"}`
    ana chahiye.
 
 ## Step 5 — SSL (https) on karo
@@ -202,7 +202,7 @@ variable use karo.)
   `data/` folder mein save hoti hain. Redeploy/zip dobara upload karte
   waqt `data/` folder delete na karo, warna photos/PDF links khatam ho
   jayenge. (Khata/invoice ka asal data MySQL mein rehta hai.)
-- `server.cjs` ke saath wali `app.mjs` + `chunk-*.mjs` files delete mat
+- `server.js` ke saath wali `app.mjs` + `chunk-*.mjs` files delete mat
   karo — server unhi se chalta hai.
 - App update karna ho to nayi ZIP upload karke redeploy karo; database aur
   `data/` folder waisa hi rahega, users ka data nahi urega.
@@ -214,7 +214,7 @@ variable use karo.)
   Restart karo.
 - **`ERR_REQUIRE_ASYNC_MODULE` error:** Ye purani ZIP ka masla tha
   (entry file ES module thi, Hostinger usay `require()` se load karta
-  hai). Is ZIP mein fix hai — `server.cjs` (aur `server.js`) CommonJS hai. Nayi ZIP dobara
+  hai). Is ZIP mein fix hai — `server.js` CommonJS hai. Nayi ZIP dobara
   upload karke redeploy/Restart karo, environment variables wohi rakho,
   database/data delete nahi hoga.
 - **`/health` mein `"database":"sqlite"` araha hai:** Matlab DB wale

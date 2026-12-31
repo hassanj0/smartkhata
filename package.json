@@ -2,7 +2,7 @@
   "dependencies": {
     "mysql2": "^3.14.0"
   },
-  "description": "SmartKhata — digital khata and invoice app for shopkeepers, wholesalers, traders and manufacturers.",
+  "description": "SmartKhata \u2014 digital khata and invoice app for shopkeepers, wholesalers, traders and manufacturers.",
   "devDependencies": {
     "@tanstack/react-query": "5.100.10",
     "@types/react": "19.2.14",
@@ -25,9 +25,9 @@
   "name": "smartkhata",
   "private": true,
   "scripts": {
-    "build": "node -e \"console.log('SmartKhata is prebuilt in this package (public/ + server.cjs + app.mjs). No build step needed.')\"",
+    "build": "node -e \"console.log('SmartKhata is prebuilt in this package (public/ + server.js + app.mjs). No build step needed.')\"",
     "start": "node server.cjs"
   },
   "type": "commonjs",
-  "version": "2026.12.17"
+  "version": "2026.12.22"
 }
