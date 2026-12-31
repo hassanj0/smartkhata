@@ -1,7 +1,7 @@
-const CACHE = "smartkhata-shell-v2026.12.17";
+const CACHE = "smartkhata-shell-v2026.12.22";
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE).then((cache) => cache.addAll(["./", "./index.html"])).then(() => self.skipWaiting())
+    caches.open(CACHE).then((cache) => cache.addAll(["./", "./index.html", "./assets/main-gqacpqzk.js", "./assets/main-0vhapqy9.css"])).then(() => self.skipWaiting())
   );
 });
 self.addEventListener("activate", (event) => {
