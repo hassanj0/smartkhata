@@ -1,4 +1,4 @@
-const CACHE = "smartkhata-shell-v2026.12.22";
+const CACHE = "smartkhata-shell-v2026.12.22-logo1";
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE).then((cache) => cache.addAll(["./", "./index.html", "./assets/main-gqacpqzk.js", "./assets/main-0vhapqy9.css"])).then(() => self.skipWaiting())
