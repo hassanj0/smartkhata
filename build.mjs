@@ -57,7 +57,7 @@ await Bun.write(
 // hashed assets are cache-first. API calls are never cached.
 await Bun.write(
   "public/sw.js",
-  `const CACHE = "smartkhata-shell-v2026.12.22";
+  `const CACHE = "smartkhata-shell-v2027.01.02";
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches.open(CACHE).then((cache) => cache.addAll(["./", "./index.html", "./assets/${js}"${css ? `, "./assets/${css}"` : ""}])).then(() => self.skipWaiting())
