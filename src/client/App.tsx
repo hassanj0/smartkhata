@@ -934,7 +934,14 @@ function CustomerBalanceSearch({ token }: { token: string }) {
 type SmartKhataAndroidBridge = {
   isNativeGoogleSignIn?: () => boolean;
   signInWithGoogle: (serverClientId: string) => void;
+  isNativeFileShare?: () => boolean;
+  shareFiles?: (pdfName: string, pdfBase64: string, photoName: string, photoBase64: string) => void;
 };
+function androidFileShareBridge(): SmartKhataAndroidBridge | null {
+  const bridge = (window as unknown as { SmartKhataAndroid?: SmartKhataAndroidBridge }).SmartKhataAndroid;
+  try { return bridge && bridge.isNativeFileShare?.() && bridge.shareFiles ? bridge : null; }
+  catch { return null; }
+}
 function androidGoogleBridge(): SmartKhataAndroidBridge | null {
   const bridge = (window as unknown as { SmartKhataAndroid?: SmartKhataAndroidBridge }).SmartKhataAndroid;
   try {
@@ -1133,7 +1140,7 @@ function PrivacyPage({ onClose }: { onClose: () => void }) {
 
 /* Visible build marker: lets the owner confirm a fresh deploy is live
    (login footer). Bump this date on every hosting redeploy. */
-export const APP_VERSION = "v2026.12.22";
+export const APP_VERSION = "v2027.01.02";
 
 function PrivacyFooterLink({ onShowPrivacy }: { onShowPrivacy: () => void }) {
   const { t } = useApp();
@@ -2327,7 +2334,6 @@ function invoicePdfData(invoice: Invoice, account: Account, t: AppCtx["t"], mone
     shopSubLines: shopSubLines(account, t),
     docTitle: `${t("invoice")} #${invoice.number}`,
     dateLine: fmtDate(invoice.date, lang),
-    hijriLine: account.showHijri ? hijriDate(invoice.date, lang) : undefined,
     customerLabel: t("customer"),
     customerName: invoice.customerName,
     customerPhone: invoice.customerPhone,
@@ -2610,6 +2616,26 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
   const preparedStateFor = (cacheKey: string): PreparedPdf["state"] =>
     prepared && prepared.cacheKey === cacheKey ? prepared.state : "preparing";
 
+  /* Android app: WebView has no navigator.share for files, so use
+     the native bridge — PDF + photo files, no text, no link. */
+  const nativeShare = async (args: PdfShareArgs, blob: Blob): Promise<boolean> => {
+    const bridge = androidFileShareBridge();
+    if (!bridge?.shareFiles) return false;
+    try {
+      let photoBlob = pdfCache.get(args.cacheKey)?.photoBlob ?? null;
+      if (!photoBlob && args.makePhoto) {
+        const pp = preparePhoto(args.cacheKey, args.makePhoto, args.photoFilename);
+        if (pp) await Promise.race([pp.catch(() => null), new Promise((r) => setTimeout(r, 4000))]);
+        photoBlob = pdfCache.get(args.cacheKey)?.photoBlob ?? null;
+      }
+      const pdfB64 = await blobToBase64(blob);
+      const photoB64 = photoBlob ? await blobToBase64(photoBlob) : "";
+      bridge.shareFiles(args.filename, pdfB64, args.photoFilename ?? "", photoB64);
+      setNote({ msg: t("pdfShared"), kind: "success" });
+      return true;
+    } catch { return false; }
+  };
+
   /* Share tap: DIRECT PDF FILE, always. Synchronously inside the
      tap gesture this calls navigator.share({ files: [cachedFile] })
      — no text, no title, no URL, no wa.me link — whether or not a
@@ -2630,6 +2656,7 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
       prepare(args.cacheKey, args.makePdf, args.filename, args.makePhoto, args.photoFilename);
       return;
     }
+    if (androidFileShareBridge()) { void nativeShare(args, blob); return; }
     if (entry && !entry.file) entry.file = createPdfFile(blob, args.filename);
     const file = entry?.file ?? blob;
     const unsupported = pdfFileShareUnsupportedReason(file, args.filename);
@@ -2669,53 +2696,16 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
      Open PDF link (and Open WhatsApp) in case the webview blocks the
      automatic open. The server PDF URL is a signed blob link that
      opens without any login. */
-  function openWhatsAppWithPdf(args: PdfShareArgs, serverUrl: string) {
-    const waUrl = waLink(args.phone, serverUrl, args.dial);
-    try {
-      const opened = window.open(waUrl, "_blank", "noopener,noreferrer");
-      if (!opened) {
-        const a = document.createElement("a");
-        a.href = waUrl;
-        a.target = "_blank";
-        a.rel = "noopener noreferrer";
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => a.remove(), 1000);
-      }
-    } catch { /* note links below still work */ }
-    return waUrl;
-  }
-
+  /* File sharing unavailable in this browser: NEVER send a link.
+     Download the PDF (and photo when ready) so the user can attach
+     the files in WhatsApp themselves. */
   function shareFallback(args: PdfShareArgs, blob: Blob, _reason: string) {
-    const knownUrl = pdfUrlCache.get(args.cacheKey)?.url ?? null;
-    if (knownUrl) {
-      const waUrl = openWhatsAppWithPdf(args, knownUrl);
-      // Never a "blocked" error box: file-share being unavailable on
-      // this phone is normal (iPhone Safari) — WhatsApp simply opens
-      // with only the PDF link, and the note says exactly that.
-      setNote({ msg: t("pdfOpeningWhatsApp"), waUrl, pdfUrl: knownUrl, filename: args.filename, kind: "success" });
-      return;
+    downloadBlob(blob, args.filename);
+    const photoBlob = pdfCache.get(args.cacheKey)?.photoBlob ?? null;
+    if (photoBlob && args.photoFilename) {
+      setTimeout(() => downloadBlob(photoBlob, args.photoFilename!), 600);
     }
-    // Server copy not uploaded yet: show Open PDF right away, then as
-    // soon as the upload lands open WhatsApp with that link (the note
-    // links remain if the automatic open is blocked).
-    let pdfUrl: string | undefined;
-    try {
-      pdfUrl = URL.createObjectURL(blob);
-      const blobUrl = pdfUrl;
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 300000);
-    } catch { pdfUrl = undefined; }
-    setNote({ msg: t("pdfOpeningWhatsApp"), pdfUrl, filename: args.filename, kind: "success" });
-    void uploadPdfForUrl(args.cacheKey, blob, args.filename).then((url) => {
-      if (url) {
-        const waUrl = openWhatsAppWithPdf(args, url);
-        setNote((n) => (n && n.filename === args.filename ? { ...n, waUrl, pdfUrl: url } : n));
-      } else {
-        setNote((n) => (n && n.filename === args.filename
-          ? { ...n, msg: t("pdfFailed", { reason: "PDF link could not be created" }), kind: "error" as const }
-          : n));
-      }
-    });
+    setNote({ msg: t("pdfOpeningWhatsApp"), filename: args.filename, kind: "success" });
   }
 
   const share = (args: PdfShareArgs) => {
@@ -2727,6 +2717,7 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
     busyRef.current = true;
     setBusy(true);
     if (readyBlob) {
+      if (androidFileShareBridge()) { void nativeShare(args, readyBlob).finally(finish); return; }
       // PDF File already cached: share it synchronously inside this
       // tap — files only, no text/title/url. Link fallback only if
       // this device truly cannot share files.
@@ -2765,6 +2756,7 @@ function usePdfShare(opts?: { expectPrepare?: boolean }) {
         // is slow/fails, share the PDF alone rather than nothing.
         const photoPromise = pdfCache.get(args.cacheKey)?.photoPromise;
         if (photoPromise) await Promise.race([photoPromise.catch(() => null), new Promise((r) => setTimeout(r, 4000))]);
+        if (await nativeShare(args, blob)) return;
         const file = pdfCache.get(args.cacheKey)?.file ?? blob;
         if (pdfFileShareUnsupportedReason(file, args.filename)) {
           shareFallback(args, blob, "unsupported");
@@ -3125,7 +3117,6 @@ function InvoicePrint({ invoice, account, onClose }: { invoice: Invoice; account
             </div>
             <div className="shrink-0 text-end">
               <p>{fmtDate(invoice.date, lang)}</p>
-              {account.showHijri && <p className="text-neutral-600">{hijriDate(invoice.date, lang)}</p>}
               <p className={`mt-1 inline-block -rotate-3 rounded border-2 px-2 py-0.5 font-display font-extrabold uppercase tracking-wider ${due > 0 ? "border-red-600 text-red-600" : "border-green-700 text-green-700"}`}>
                 {due > 0 ? t("due") : t("paid")}
               </p>
@@ -3346,7 +3337,6 @@ function InvoiceView({ token, invoice, account, back }: { token: string; invoice
   const unitLabel = (u: string) => unitLabelOf(t, u);
   const text = [
     `*${account.shopName}*`, `${t("invoice")} #${invoice.number} — ${fmtDate(invoice.date, lang)}`,
-    account.showHijri ? hijriDate(invoice.date, lang) : "",
     account.taxNumber ? `${t("taxNumber")}: ${account.taxNumber}` : "",
     `${t("customer")}: ${invoice.customerName}`,
     ...invoice.items.map((i) => `• ${i.name}: ${i.qty} ${unitLabel(i.unit)} × ${money(i.rate)} = ${money(i.qty * i.rate)}`),
@@ -3384,7 +3374,6 @@ function InvoiceView({ token, invoice, account, back }: { token: string; invoice
               <p className="font-display text-sm font-bold uppercase tracking-wide">{t("invoice")}</p>
               <p className="text-sm opacity-85">#{invoice.number}</p>
               <p className="text-sm opacity-85">{fmtDate(invoice.date, lang)}</p>
-              {account.showHijri && <p className="text-sm opacity-85">{hijriDate(invoice.date, lang)}</p>}
               <p className={`mt-2 inline-block -rotate-3 rounded-md px-2 py-0.5 text-xs font-extrabold uppercase tracking-wider ring-2 ${due > 0 ? "bg-white/20 ring-white/60" : "bg-white text-[#0b6b3a] ring-white"}`}>{due > 0 ? t("due") : t("paid")}</p>
             </div>
           </div>
